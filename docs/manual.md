@@ -580,6 +580,41 @@ _esImport defaultItem, { foo, bar as barr, "fun" as fun' } from "module-name"
 (* -> import defaultItem, { foo, bar as barr, fun as fun$PRIME } from "module-name"; *)
 ```
 
+#### `language.smlnj`
+
+Configuration for [SML/NJ][smlnj] features.
+
+#### `language.smlnj.curried-functor`
+
+- Type: `boolean`
+- Default: `false`
+
+Whether SML/NJ curried `functor` definitions, applications, and partial applications are allowed.
+
+<!-- @config language.smlnj.curried-functor = true -->
+
+```sml
+signature T = sig
+  type t
+  val x : t
+end
+
+functor Pair (A : T) (B : T) = struct
+  type pair = A.t * B.t
+  val both : pair = (A.x, B.x)
+end
+
+structure IntT = struct type t = int val x = 3 end
+structure StrT = struct type t = string val x = "hi" end
+
+structure Full = Pair (IntT) (StrT)
+val full : int * string = Full.both
+
+functor PairWithInt = Pair (IntT)
+structure Partial = PairWithInt (StrT)
+val partial : int * string = Partial.both
+```
+
 ### VS Code settings
 
 Millet has VS Code specific settings, which are stored as [JSON][]. You may need to reload VS Code and/or Millet to pick up the changes.
@@ -1017,5 +1052,6 @@ The formatter does, however, respect the editor-configured tab size.
 [bike-shed]: https://en.wikipedia.org/wiki/Law_of_triviality
 [succ-ml]: http://mlton.org/SuccessorML
 [lunar-ml]: https://lunarml.readthedocs.io/en/latest
+[smlnj]: https://www.smlnj.org
 [releases]: https://github.com/azdavis/millet/releases
 [build-from-source]: /README.md#development

@@ -3,6 +3,8 @@
 //!
 //! [1]: http://www.mlton.org/SMLNJDeviations
 
+mod curried_functor;
+
 use crate::check::check;
 
 #[test]

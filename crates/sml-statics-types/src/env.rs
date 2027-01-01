@@ -3,7 +3,7 @@
 #![allow(clippy::module_name_repetitions)]
 
 use crate::info::{TyEnv, ValEnv};
-use crate::ty::Ty;
+use crate::ty::{Ty, TyScheme};
 use crate::{def, disallow::Disallow, sym::Sym};
 use chain_map::ChainMap;
 use fast_hash::{FxHashMap, FxHashSet};
@@ -78,19 +78,29 @@ pub struct Sig {
   pub disallow: Option<Disallow>,
 }
 
+/// A functor parameter signature.
+#[derive(Debug, Clone)]
+pub struct FunParam {
+  /// The sig of the parameter.
+  pub sig: Sig,
+  /// What kind of functor sugar flavor this is.
+  pub flavor: sml_hir::Flavor,
+}
+
 /// A functor signature.
 ///
 /// Definition: `FunSig`
 #[derive(Debug, Clone)]
 pub struct FunSig {
-  /// The sig of the parameter.
-  pub param: Sig,
+  /// The parameters of this functor (one for standard SML, possibly multiple for SML/NJ curried
+  /// functors).
+  pub params: Vec<FunParam>,
   /// The type names bound in the body.
   pub body_ty_names: TyNameSet,
   /// The env of the functor body.
   pub body_env: Env,
-  /// What kind of functor sugar flavor this is.
-  pub flavor: sml_hir::Flavor,
+  /// Type realization accumulated from partial applications of a curried functor.
+  pub realization: FxHashMap<Sym, TyScheme>,
   /// Whether this is disallowed.
   pub disallow: Option<Disallow>,
 }

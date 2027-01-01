@@ -93,6 +93,9 @@ pub struct Language {
   /// Configuration for Lunar ML features.
   #[serde(default)]
   pub lunar_ml: LunarMl,
+  /// Configuration for SML/NJ features.
+  #[serde(default)]
+  pub smlnj: Smlnj,
 }
 
 /// Configuration for declarations.
@@ -222,4 +225,17 @@ pub struct LunarMl {
   /// [1]: https://lunarml.readthedocs.io/en/latest/language.html#importing-ecmascript-modules
   #[serde(default)]
   pub es_import: bool,
+}
+
+/// Configuration for [SML/NJ][1] features.
+///
+/// [1]: https://www.smlnj.org
+#[derive(Debug, Default, Clone, Deserialize)]
+#[allow(missing_docs, clippy::struct_excessive_bools)]
+#[serde(rename_all = "kebab-case")]
+pub struct Smlnj {
+  /// Whether curried `functor` definitions and applications (including partial applications) are
+  /// allowed.
+  #[serde(default)]
+  pub curried_functor: bool,
 }

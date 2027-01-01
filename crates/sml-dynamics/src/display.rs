@@ -785,11 +785,14 @@ impl fmt::Display for StrExpDisplay<'_> {
       sml_hir::StrExp::Ascription(str_exp, _, _) => {
         StrExpDisplay { str_exp: *str_exp, cx: self.cx }.fmt(f)
       }
-      sml_hir::StrExp::App(name, str_exp, _) => {
+      sml_hir::StrExp::App(name, args) => {
         name.fmt(f)?;
-        f.write_str("(")?;
-        StrExpDisplay { str_exp: *str_exp, cx: self.cx }.fmt(f)?;
-        f.write_str(")")
+        for arg in args {
+          f.write_str("(")?;
+          StrExpDisplay { str_exp: arg.arg, cx: self.cx }.fmt(f)?;
+          f.write_str(")")?;
+        }
+        Ok(())
       }
       sml_hir::StrExp::Let(str_decs, str_exp) => {
         f.write_str("let")?;

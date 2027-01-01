@@ -139,28 +139,39 @@ fn get_str_dec_one(st: &mut St<'_>, str_dec: ast::DecOne) -> sml_hir::StrDecIdx 
       let iter = str_dec.functor_binds().filter_map(|fun_bind| {
         let functor_name = get_name(fun_bind.functor_name())?;
         let body = with_ascription_tail(st, fun_bind.body(), fun_bind.ascription_tail());
-        let mut iter = fun_bind.functor_args().peekable();
-        let (param_name, param_sig, body, flavor) = match iter.peek() {
-          Some(ast::FunctorArg::FunctorArgNameSigExp(arg)) => {
-            forbid_opaque_asc(st, arg.ascription());
-            (get_name(arg.name())?, get_sig_exp(st, arg.sig_exp()), body, sml_hir::Flavor::Plain)
-          }
-          None | Some(ast::FunctorArg::Dec(_)) => {
-            let decs = iter.filter_map(|x| match x {
-              ast::FunctorArg::Dec(x) => Some(x),
-              ast::FunctorArg::FunctorArgNameSigExp(_) => None,
-            });
-            let param_name = st.fresh();
-            let param_sig = sml_hir::SigExp::Spec(get_spec(st, decs));
-            let param_sig = st.sig_exp(param_sig, ptr);
-            let dec =
-              st.dec(sml_hir::Dec::Open(vec![sml_path::Path::one(param_name.clone())]), ptr);
-            let str_dec = st.str_dec(sml_hir::StrDec::Dec(vec![dec]), ptr);
-            let body = st.str_exp(sml_hir::StrExp::Let(vec![str_dec], body), ptr);
-            (param_name, param_sig, body, sml_hir::Flavor::Sugared)
-          }
-        };
-        Some(sml_hir::FunctorBind { functor_name, param_name, param_sig, body, flavor })
+        let params: Vec<_> = fun_bind
+          .functor_params()
+          .filter_map(|param| {
+            let param_ptr = SyntaxNodePtr::new(param.syntax());
+            let mut iter = param.functor_args().peekable();
+            let (name, sig_exp, flavor) = match iter.peek() {
+              Some(ast::FunctorArg::FunctorArgNameSigExp(arg)) => {
+                forbid_opaque_asc(st, arg.ascription());
+                (
+                  Some(get_name(arg.name())?),
+                  get_sig_exp(st, arg.sig_exp()),
+                  sml_hir::Flavor::Plain,
+                )
+              }
+              None | Some(ast::FunctorArg::Dec(_)) => {
+                let decs = iter.filter_map(|x| match x {
+                  ast::FunctorArg::Dec(x) => Some(x),
+                  ast::FunctorArg::FunctorArgNameSigExp(_) => None,
+                });
+                let param_sig = sml_hir::SigExp::Spec(get_spec(st, decs));
+                let param_sig = st.sig_exp(param_sig, param_ptr);
+                (None, param_sig, sml_hir::Flavor::Sugared)
+              }
+            };
+            Some(sml_hir::FunctorParam { name, sig_exp, flavor })
+          })
+          .collect();
+        if !st.lang().smlnj.curried_functor
+          && (params.len() > 1 || (params.is_empty() && fun_bind.eq().is_some()))
+        {
+          st.err(fun_bind.syntax(), ErrorKind::Disallowed(Disallowed::Smlnj("curried `functor`")));
+        }
+        Some(sml_hir::FunctorBind { functor_name, params, body })
       });
       let binds: Vec<_> = iter.collect();
       st.dec_level();
@@ -236,21 +247,36 @@ fn get_str_exp(st: &mut St<'_>, str_exp: Option<ast::StrExp>) -> sml_hir::StrExp
       sml_hir::StrExp::Ascription(get_str_exp(st, str_exp.str_exp()), kind, sig_exp)
     }
     ast::StrExp::AppStrExp(str_exp) => {
-      let mut iter = str_exp.app_str_exp_args().peekable();
-      let (arg, flavor) = match iter.peek() {
-        Some(ast::AppStrExpArg::AppStrExpArgStrExp(arg)) => {
-          (get_str_exp(st, arg.str_exp()), sml_hir::Flavor::Plain)
-        }
-        None | Some(ast::AppStrExpArg::Dec(_)) => {
-          let decs = iter.filter_map(|x| match x {
-            ast::AppStrExpArg::AppStrExpArgStrExp(_) => None,
-            ast::AppStrExpArg::Dec(x) => Some(x),
-          });
-          let sd = get_str_dec(st, decs);
-          (st.str_exp(sml_hir::StrExp::Struct(sd), ptr), sml_hir::Flavor::Sugared)
-        }
-      };
-      sml_hir::StrExp::App(get_name(str_exp.name())?, arg, flavor)
+      let groups: Vec<_> = str_exp.app_str_exp_arg_groups().collect();
+      let is_curried = groups.len() > 1;
+      let args: Vec<_> = groups
+        .into_iter()
+        .map(|grp| {
+          let arg_ptr = if is_curried { SyntaxNodePtr::new(grp.syntax()) } else { ptr };
+          let mut iter = grp.app_str_exp_args().peekable();
+          let (arg, flavor) = match iter.peek() {
+            Some(ast::AppStrExpArg::AppStrExpArgStrExp(arg)) => {
+              (get_str_exp(st, arg.str_exp()), sml_hir::Flavor::Plain)
+            }
+            None | Some(ast::AppStrExpArg::Dec(_)) => {
+              let decs = iter.filter_map(|x| match x {
+                ast::AppStrExpArg::AppStrExpArgStrExp(_) => None,
+                ast::AppStrExpArg::Dec(x) => Some(x),
+              });
+              let sd = get_str_dec(st, decs);
+              (st.str_exp(sml_hir::StrExp::Struct(sd), arg_ptr), sml_hir::Flavor::Sugared)
+            }
+          };
+          sml_hir::FunctorAppArg { arg, flavor }
+        })
+        .collect();
+      if !st.lang().smlnj.curried_functor && is_curried {
+        st.err(
+          str_exp.syntax(),
+          ErrorKind::Disallowed(Disallowed::Smlnj("curried `functor` application")),
+        );
+      }
+      sml_hir::StrExp::App(get_name(str_exp.name())?, args)
     }
     ast::StrExp::LetStrExp(str_exp) => {
       let fst = get_str_dec(st, str_exp.decs());

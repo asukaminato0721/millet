@@ -208,6 +208,7 @@ pub(crate) enum Disallowed {
   Exp(&'static str),
   Dec(&'static str),
   SuccMl(&'static str),
+  Smlnj(&'static str),
 }
 
 impl fmt::Display for Disallowed {
@@ -216,6 +217,7 @@ impl fmt::Display for Disallowed {
       Disallowed::Exp(s) => write!(f, "expression: {s}"),
       Disallowed::Dec(s) => write!(f, "declaration: {s}"),
       Disallowed::SuccMl(s) => write!(f, "Successor ML feature: {s}"),
+      Disallowed::Smlnj(s) => write!(f, "SML/NJ feature: {s}"),
     }
   }
 }

@@ -70,9 +70,22 @@ pub struct SigBind {
 #[derive(Debug)]
 pub struct FunctorBind {
   pub functor_name: Name,
-  pub param_name: Name,
-  pub param_sig: SigExpIdx,
+  pub params: Vec<FunctorParam>,
   pub body: StrExpIdx,
+}
+
+#[derive(Debug)]
+pub struct FunctorParam {
+  /// The parameter structure name, or `None` for the sugared form `functor F (spec) = ...`, which
+  /// opens the parameter into scope.
+  pub name: Option<Name>,
+  pub sig_exp: SigExpIdx,
+  pub flavor: Flavor,
+}
+
+#[derive(Debug)]
+pub struct FunctorAppArg {
+  pub arg: StrExpIdx,
   pub flavor: Flavor,
 }
 
@@ -106,7 +119,7 @@ pub enum StrExp {
   Struct(StrDecSeq),
   Path(Path),
   Ascription(StrExpIdx, Ascription, SigExpIdx),
-  App(Name, StrExpIdx, Flavor),
+  App(Name, Vec<FunctorAppArg>),
   Let(StrDecSeq, StrExpIdx),
 }
 

@@ -70,11 +70,13 @@ ConBind = 'op'? NameStarEq OfTy? '|'?
 ExBind = 'op'? NameStarEq ExBindInner? 'and'?
 StrBind = 'Name' AscriptionTail? EqStrExp? 'and'?
 SigBind = 'Name' '=' SigExp 'and'?
-// use * to allow empty
 FunctorBind =
   functor_name:'Name'
-  '(' FunctorArg* ')' AscriptionTail?
+  FunctorParam* AscriptionTail?
   '=' body:StrExp 'and'?
+
+// use * to allow empty
+FunctorParam = '(' FunctorArg* ')'
 
 EsImportAttrs = '[' 'Name'* ']'
 EsImportSpecs = '{' EsImportSpecArg* '}'
@@ -108,9 +110,11 @@ StrExp =
 StructStrExp = 'struct' Dec* 'end'
 PathStrExp = Path
 AscriptionStrExp = StrExp AscriptionTail
-// use * to allow empty
-AppStrExp = 'Name' '(' AppStrExpArg* ')'
+AppStrExp = 'Name' AppStrExpArgGroup*
 LetStrExp = 'let' Dec* 'in' StrExp 'end'
+
+// use * to allow empty
+AppStrExpArgGroup = '(' AppStrExpArg* ')'
 
 // a bit weird
 AppStrExpArg = AppStrExpArgStrExp | Dec

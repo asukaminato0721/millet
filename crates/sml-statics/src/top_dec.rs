@@ -12,8 +12,8 @@ use crate::error::{ErrorKind, FunctorSugarUser};
 use crate::get_env::{get_env, get_ty_info};
 use crate::util::{ins_check_name, ins_no_dupe};
 use crate::{basis::Bs, config::Cfg, dec, st::St, ty};
-use fast_hash::FxHashSet;
-use sml_statics_types::env::{Env, FunEnv, FunSig, Sig, SigEnv, StrEnv, TyNameSet};
+use fast_hash::{FxHashMap, FxHashSet};
+use sml_statics_types::env::{Env, FunEnv, FunParam, FunSig, Sig, SigEnv, StrEnv, TyNameSet};
 use sml_statics_types::info::{IdStatus, TyEnv, TyInfo, ValInfo};
 use sml_statics_types::sym::{Equality, StartedSym, SymTyInfo, SymValEnv, SymsMarker};
 use sml_statics_types::ty::{BoundTyVarData, Ty, TyData, TyScheme, TyVarSrc, Tys};
@@ -147,34 +147,55 @@ fn get_str_dec_one(
       let mut fun_env = FunEnv::default();
       // @def(86)
       for fun_bind in fun_binds {
-        let mut param_env = Env::default();
-        let marker = st.syms_tys.syms.mark();
-        get_sig_exp(st, bs, ars, &mut param_env, fun_bind.param_sig);
-        let param_sig = env_to_sig(&st.syms_tys.tys, param_env, marker);
-        let mut bs_clone = bs.clone();
-        bs_clone.env.str_env.insert(fun_bind.param_name.clone(), param_sig.env.clone());
-        let mut body_env = Env::new(st.def(str_dec.into()));
-        let marker = st.syms_tys.syms.mark();
-        st.push_prefix(str_util::Name::new(format!("{}(...)", fun_bind.functor_name)));
-        get_str_exp(st, &bs_clone, ars, &mut body_env, fun_bind.body);
-        st.pop_prefix();
-        let mut body_ty_names = TyNameSet::default();
-        env_syms::get(&st.syms_tys.tys, &body_env, &mut |x| {
-          if x.generated_after(marker) {
-            body_ty_names.insert(x);
+        let fun_sig = if fun_bind.params.is_empty() {
+          let Some(mut fun_sig) = get_fun_exp(st, bs, ars, fun_bind.body) else {
+            continue;
+          };
+          fun_sig.body_env.defs = st.def(str_dec.into());
+          fun_sig
+        } else {
+          let mut bs_clone = bs.clone();
+          let mut params = Vec::with_capacity(fun_bind.params.len());
+          for param in &fun_bind.params {
+            let mut param_env = Env::default();
+            let marker = st.syms_tys.syms.mark();
+            get_sig_exp(st, &bs_clone, ars, &mut param_env, param.sig_exp);
+            let param_sig = env_to_sig(&st.syms_tys.tys, param_env, marker);
+            match &param.name {
+              Some(name) => {
+                bs_clone.env.str_env.insert(name.clone(), param_sig.env.clone());
+              }
+              None => {
+                bs_clone.env.append(&mut param_sig.env.clone());
+              }
+            }
+            params.push(FunParam { sig: param_sig, flavor: param.flavor });
           }
-        });
-        for sym in &param_sig.ty_names {
-          body_ty_names.remove(sym);
-        }
-        let fun_name = fun_bind.functor_name.clone();
-        let fun_sig = FunSig {
-          param: param_sig,
-          body_ty_names,
-          body_env,
-          flavor: fun_bind.flavor,
-          disallow: None,
+          let mut body_env = Env::new(st.def(str_dec.into()));
+          let marker = st.syms_tys.syms.mark();
+          st.push_prefix(str_util::Name::new(format!("{}(...)", fun_bind.functor_name)));
+          get_str_exp(st, &bs_clone, ars, &mut body_env, fun_bind.body);
+          st.pop_prefix();
+          let mut body_ty_names = TyNameSet::default();
+          env_syms::get(&st.syms_tys.tys, &body_env, &mut |x| {
+            if x.generated_after(marker) {
+              body_ty_names.insert(x);
+            }
+          });
+          for param in &params {
+            for sym in &param.sig.ty_names {
+              body_ty_names.remove(sym);
+            }
+          }
+          FunSig {
+            params,
+            body_ty_names,
+            body_env,
+            realization: FxHashMap::default(),
+            disallow: None,
+          }
         };
+        let fun_name = fun_bind.functor_name.clone();
         if let Some(e) = ins_no_dupe(&mut fun_env, fun_name, fun_sig, Item::Functor) {
           st.err(str_dec, e);
         }
@@ -274,35 +295,100 @@ fn get_str_exp(
       ac.append(&mut to_add);
     }
     // @def(54)
-    sml_hir::StrExp::App(fun_name, arg_str_exp, flavor) => {
-      let Some(fun_sig) = bs.fun_env.get(fun_name) else {
-        st.err(str_exp, ErrorKind::Undefined(Item::Functor, fun_name.clone()));
-        return;
-      };
-      if let Some(d) = &fun_sig.disallow {
-        st.err(str_exp, ErrorKind::Disallowed(Item::Functor, d.clone(), fun_name.clone()));
+    sml_hir::StrExp::App(fun_name, fun_args) => {
+      match apply_functor(st, bs, ars, str_exp, fun_name, fun_args) {
+        FunAppResult::Env(mut to_add) => ac.append(&mut to_add),
+        FunAppResult::Fun(rem) => {
+          let want = fun_args.len() + rem.params.len();
+          st.err(str_exp, ErrorKind::WrongNumFunctorArgs(want, fun_args.len()));
+        }
+        FunAppResult::Err => {}
       }
-      let idx = sml_hir::Idx::from(str_exp);
-      let sugar_user = match (fun_sig.flavor, flavor) {
-        (sml_hir::Flavor::Plain, sml_hir::Flavor::Plain)
-        | (sml_hir::Flavor::Sugared, sml_hir::Flavor::Sugared) => None,
-        (sml_hir::Flavor::Plain, sml_hir::Flavor::Sugared) => Some(FunctorSugarUser::App),
-        (sml_hir::Flavor::Sugared, sml_hir::Flavor::Plain) => Some(FunctorSugarUser::Def),
-      };
-      if let Some(sugar_user) = sugar_user {
-        st.err(str_exp, ErrorKind::MismatchedFunctorSugar(sugar_user));
+    }
+    // @def(55)
+    sml_hir::StrExp::Let(str_dec, str_exp) => {
+      let mut let_env = Env::default();
+      get_str_dec(st, bs, ars, StrDecAc::Env(&mut let_env), str_dec);
+      let mut bs = bs.clone();
+      bs.env.append(&mut let_env);
+      get_str_exp(st, &bs, ars, ac, *str_exp);
+    }
+  }
+}
+
+enum FunAppResult {
+  Env(Env),
+  Fun(FunSig),
+  Err,
+}
+
+fn apply_functor(
+  st: &mut St<'_>,
+  bs: &Bs,
+  ars: &sml_hir::Arenas,
+  str_exp: sml_hir::la_arena::Idx<sml_hir::StrExp>,
+  fun_name: &str_util::Name,
+  fun_args: &[sml_hir::FunctorAppArg],
+) -> FunAppResult {
+  let Some(fun_sig) = bs.fun_env.get(fun_name) else {
+    st.err(str_exp, ErrorKind::Undefined(Item::Functor, fun_name.clone()));
+    return FunAppResult::Err;
+  };
+  if let Some(d) = &fun_sig.disallow {
+    st.err(str_exp, ErrorKind::Disallowed(Item::Functor, d.clone(), fun_name.clone()));
+  }
+  let idx = sml_hir::Idx::from(str_exp);
+  let mut subst = realize::TyRealization::from_map(fun_sig.realization.clone());
+  for (arg_pos, arg) in fun_args.iter().enumerate() {
+    let mut arg_env = Env::default();
+    get_str_exp(st, bs, ars, &mut arg_env, arg.arg);
+    let Some(param) = fun_sig.params.get(arg_pos) else {
+      continue;
+    };
+    let sugar_user = match (param.flavor, arg.flavor) {
+      (sml_hir::Flavor::Plain, sml_hir::Flavor::Plain)
+      | (sml_hir::Flavor::Sugared, sml_hir::Flavor::Sugared) => None,
+      (sml_hir::Flavor::Plain, sml_hir::Flavor::Sugared) => Some(FunctorSugarUser::App),
+      (sml_hir::Flavor::Sugared, sml_hir::Flavor::Plain) => Some(FunctorSugarUser::Def),
+    };
+    if let Some(sugar_user) = sugar_user {
+      st.err(str_exp, ErrorKind::MismatchedFunctorSugar(sugar_user));
+    }
+    let arg_idx = sml_hir::Idx::from(arg.arg.unwrap_or(str_exp));
+    let mut param_sig = param.sig.clone();
+    if !subst.is_empty() {
+      realize::get_env(&mut st.syms_tys.tys, &subst, &mut param_sig.env);
+    }
+    instance::env_of_sig(st, arg_idx, &mut subst, &arg_env, &param_sig);
+    realize::get_env(&mut st.syms_tys.tys, &subst, &mut param_sig.env);
+    enrich::get_env(st, arg_idx, &arg_env, &param_sig.env);
+  }
+  let str_exp_defs = st.info.entries.defs.str_exp.entry(str_exp).or_default();
+  str_exp_defs.extend(fun_sig.body_env.defs.iter().copied());
+  match fun_args.len().cmp(&fun_sig.params.len()) {
+    std::cmp::Ordering::Greater => {
+      st.err(str_exp, ErrorKind::WrongNumFunctorArgs(fun_sig.params.len(), fun_args.len()));
+      FunAppResult::Err
+    }
+    std::cmp::Ordering::Less => {
+      let mut remaining_params = fun_sig.params[fun_args.len()..].to_vec();
+      for param in &mut remaining_params {
+        realize::get_env(&mut st.syms_tys.tys, &subst, &mut param.sig.env);
       }
-      let mut arg_env = Env::default();
-      get_str_exp(st, bs, ars, &mut arg_env, *arg_str_exp);
-      let mut subst = realize::TyRealization::default();
+      let mut body_env = fun_sig.body_env.clone();
+      realize::get_env(&mut st.syms_tys.tys, &subst, &mut body_env);
+      FunAppResult::Fun(FunSig {
+        params: remaining_params,
+        body_ty_names: fun_sig.body_ty_names.clone(),
+        body_env,
+        realization: subst.into_map(),
+        disallow: fun_sig.disallow.clone(),
+      })
+    }
+    std::cmp::Ordering::Equal => {
       let mut to_add = fun_sig.body_env.clone();
-      let arg_idx = sml_hir::Idx::from(arg_str_exp.unwrap_or(str_exp));
-      instance::env_of_sig(st, arg_idx, &mut subst, &arg_env, &fun_sig.param);
       gen_fresh_syms(st, &mut subst, &fun_sig.body_ty_names);
       realize::get_env(&mut st.syms_tys.tys, &subst, &mut to_add);
-      let mut param_env = fun_sig.param.env.clone();
-      realize::get_env(&mut st.syms_tys.tys, &subst, &mut param_env);
-      enrich::get_env(st, arg_idx, &arg_env, &param_env);
       let def = st.def_opt(idx);
       for (_, env) in to_add.str_env.iter_mut() {
         env.defs.extend(def.iter().copied());
@@ -313,17 +399,58 @@ fn get_str_exp(
       for (_, val_info) in to_add.val_env.iter_mut() {
         val_info.defs.extend(def.iter().copied());
       }
+      FunAppResult::Env(to_add)
+    }
+  }
+}
+
+fn get_fun_exp(
+  st: &mut St<'_>,
+  bs: &Bs,
+  ars: &sml_hir::Arenas,
+  str_exp: sml_hir::StrExpIdx,
+) -> Option<FunSig> {
+  let str_exp = str_exp?;
+  match &ars.str_exp[str_exp] {
+    sml_hir::StrExp::Path(path) => {
+      if !path.prefix().is_empty() {
+        st.err(str_exp, ErrorKind::ExpectedFunctor);
+        return None;
+      }
+      let name = path.last();
+      let Some(fun_sig) = bs.fun_env.get(name) else {
+        st.err(str_exp, ErrorKind::Undefined(Item::Functor, name.clone()));
+        return None;
+      };
+      if let Some(d) = &fun_sig.disallow {
+        st.err(str_exp, ErrorKind::Disallowed(Item::Functor, d.clone(), name.clone()));
+      }
       let str_exp_defs = st.info.entries.defs.str_exp.entry(str_exp).or_default();
       str_exp_defs.extend(fun_sig.body_env.defs.iter().copied());
-      ac.append(&mut to_add);
+      Some(fun_sig.clone())
     }
-    // @def(55)
-    sml_hir::StrExp::Let(str_dec, str_exp) => {
+    sml_hir::StrExp::App(fun_name, fun_args) => {
+      match apply_functor(st, bs, ars, str_exp, fun_name, fun_args) {
+        FunAppResult::Fun(fun_sig) => Some(fun_sig),
+        FunAppResult::Env(_) => {
+          st.err(str_exp, ErrorKind::ExpectedFunctor);
+          None
+        }
+        FunAppResult::Err => None,
+      }
+    }
+    sml_hir::StrExp::Let(str_dec, inner) => {
       let mut let_env = Env::default();
       get_str_dec(st, bs, ars, StrDecAc::Env(&mut let_env), str_dec);
       let mut bs = bs.clone();
       bs.env.append(&mut let_env);
-      get_str_exp(st, &bs, ars, ac, *str_exp);
+      get_fun_exp(st, &bs, ars, *inner)
+    }
+    sml_hir::StrExp::Struct(_) | sml_hir::StrExp::Ascription(_, _, _) => {
+      let mut env = Env::default();
+      get_str_exp(st, bs, ars, &mut env, Some(str_exp));
+      st.err(str_exp, ErrorKind::ExpectedFunctor);
+      None
     }
   }
 }

@@ -225,23 +225,17 @@ fn dec_one(p: &mut Parser<'_>, fe: &mut sml_fixity::Env, infix: InfixErr) -> boo
         if p.eat(SK::Name).is_none() {
           return false;
         }
-        p.eat(SK::LRound);
-        if p.at(SK::Name) {
-          let en = p.enter();
-          p.bump();
+        if !p.at(SK::Eq) {
+          if p.at(SK::LRound) {
+            while p.at(SK::LRound) {
+              functor_param(p, fe);
+            }
+          } else {
+            p.error(ErrorKind::Expected(Expected::Kind(SK::LRound)));
+          }
           if ascription(p) {
-            p.bump();
+            ascription_tail(p, fe);
           }
-          if sig_exp(p, fe).is_none() {
-            p.error(ErrorKind::Expected(Expected::SigExp));
-          }
-          p.exit(en, SK::FunctorArgNameSigExp);
-        } else {
-          dec(p, fe, InfixErr::No);
-        }
-        p.eat(SK::RRound);
-        if ascription(p) {
-          ascription_tail(p, fe);
         }
         p.eat(SK::Eq);
         if str_exp(p, fe).is_none() {
@@ -298,16 +292,20 @@ fn str_exp(p: &mut Parser<'_>, fe: &sml_fixity::Env) -> Option<Exited> {
     SK::Name => {
       if p.at_n(1, SK::LRound) {
         p.bump();
-        p.eat(SK::LRound);
-        let arg = p.enter();
-        if str_exp(p, fe).is_some() {
-          p.exit(arg, SK::AppStrExpArgStrExp);
-        } else {
-          p.abandon(arg);
-          let mut fe = fe.clone();
-          dec(p, &mut fe, InfixErr::Yes);
+        while p.at(SK::LRound) {
+          let grp = p.enter();
+          p.bump();
+          let arg = p.enter();
+          if str_exp(p, fe).is_some() {
+            p.exit(arg, SK::AppStrExpArgStrExp);
+          } else {
+            p.abandon(arg);
+            let mut fe = fe.clone();
+            dec(p, &mut fe, InfixErr::Yes);
+          }
+          p.eat(SK::RRound);
+          p.exit(grp, SK::AppStrExpArgGroup);
         }
-        p.eat(SK::RRound);
         SK::AppStrExp
       } else {
         path_must(p);
@@ -326,6 +324,26 @@ fn str_exp(p: &mut Parser<'_>, fe: &sml_fixity::Env) -> Option<Exited> {
     ex = p.exit(en, SK::AscriptionStrExp);
   }
   Some(ex)
+}
+
+fn functor_param(p: &mut Parser<'_>, fe: &mut sml_fixity::Env) {
+  let en = p.enter();
+  p.bump();
+  if p.at(SK::Name) {
+    let en = p.enter();
+    p.bump();
+    if ascription(p) {
+      p.bump();
+    }
+    if sig_exp(p, fe).is_none() {
+      p.error(ErrorKind::Expected(Expected::SigExp));
+    }
+    p.exit(en, SK::FunctorArgNameSigExp);
+  } else {
+    dec(p, fe, InfixErr::No);
+  }
+  p.eat(SK::RRound);
+  p.exit(en, SK::FunctorParam);
 }
 
 /// should have just gotten `true` from [`ascription`]

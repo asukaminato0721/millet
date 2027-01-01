@@ -88,7 +88,9 @@ fn get_str_dec_one(st: &mut St, ars: &sml_hir::Arenas, str_dec: sml_hir::StrDecI
     }
     sml_hir::StrDec::Functor(fun_binds) => {
       for fun_bind in fun_binds {
-        get_sig_exp(st, ars, fun_bind.param_sig);
+        for param in &fun_bind.params {
+          get_sig_exp(st, ars, param.sig_exp);
+        }
         get_str_exp(st, ars, fun_bind.body);
       }
     }
@@ -107,7 +109,11 @@ fn get_str_exp(st: &mut St, ars: &sml_hir::Arenas, str_exp: sml_hir::StrExpIdx) 
       get_str_exp(st, ars, *str_exp);
       get_sig_exp(st, ars, *sig_exp);
     }
-    sml_hir::StrExp::App(_, str_exp, _) => get_str_exp(st, ars, *str_exp),
+    sml_hir::StrExp::App(_, app_args) => {
+      for app_arg in app_args {
+        get_str_exp(st, ars, app_arg.arg);
+      }
+    }
     sml_hir::StrExp::Let(str_dec, str_exp) => {
       get_str_dec(st, ars, str_dec);
       get_str_exp(st, ars, *str_exp);

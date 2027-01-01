@@ -61,6 +61,8 @@ pub(crate) enum ErrorKind {
   ShadowInCaseWithSameTy(str_util::Name, TyScheme),
   RecordUpdateNotRecord(Ty),
   RecordUpdateExtraRows(LabSet, LabSet),
+  WrongNumFunctorArgs(usize, usize),
+  ExpectedFunctor,
 }
 
 struct ErrorKindDisplay<'a> {
@@ -217,6 +219,11 @@ impl fmt::Display for ErrorKindDisplay<'_> {
         comma_seq(f, got.iter())?;
         write!(f, "}}")
       }
+      ErrorKind::WrongNumFunctorArgs(want, got) => {
+        let s = if *want == 1 { "" } else { "s" };
+        write!(f, "expected {want} functor argument{s}, found {got}")
+      }
+      ErrorKind::ExpectedFunctor => f.write_str("expected a functor, found a structure"),
     }
   }
 }
@@ -339,6 +346,8 @@ impl Error {
       ErrorKind::ShadowInCaseWithSameTy(_, _) => Code::n(5043),
       ErrorKind::RecordUpdateNotRecord(_) => Code::n(5044),
       ErrorKind::RecordUpdateExtraRows(_, _) => Code::n(5045),
+      ErrorKind::WrongNumFunctorArgs(_, _) => Code::n(5046),
+      ErrorKind::ExpectedFunctor => Code::n(5047),
     }
   }
 

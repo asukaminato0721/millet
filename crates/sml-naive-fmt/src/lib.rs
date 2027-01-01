@@ -320,24 +320,26 @@ fn get_dec_one(st: &mut St, cfg: Cfg, dec: ast::DecOne) -> Res {
       st.write("functor ");
       sep_with_lines(st, cfg, "and ", dec.functor_binds(), |st, functor_bind| {
         st.write(functor_bind.functor_name()?.text());
-        st.write(" (");
-        for arg in functor_bind.functor_args() {
-          match arg {
-            ast::FunctorArg::FunctorArgNameSigExp(arg) => {
-              st.write(arg.name()?.text());
-              st.write(" : ");
-              get_sig_exp(st, cfg, arg.sig_exp()?)?;
-            }
-            ast::FunctorArg::Dec(arg) => {
-              st.write("\n");
-              let new_cfg = cfg.indented();
-              new_cfg.output_indent(st);
-              get_dec(st, new_cfg, std::iter::once(arg))?;
-              st.write("\n");
+        for param in functor_bind.functor_params() {
+          st.write(" (");
+          for arg in param.functor_args() {
+            match arg {
+              ast::FunctorArg::FunctorArgNameSigExp(arg) => {
+                st.write(arg.name()?.text());
+                st.write(" : ");
+                get_sig_exp(st, cfg, arg.sig_exp()?)?;
+              }
+              ast::FunctorArg::Dec(arg) => {
+                st.write("\n");
+                let new_cfg = cfg.indented();
+                new_cfg.output_indent(st);
+                get_dec(st, new_cfg, std::iter::once(arg))?;
+                st.write("\n");
+              }
             }
           }
+          st.write(")");
         }
-        st.write(")");
         if let Some(tail) = functor_bind.ascription_tail() {
           ascription_tail(st, cfg, tail)?;
         }
@@ -419,25 +421,27 @@ fn get_str_exp(st: &mut St, cfg: Cfg, str_exp: ast::StrExp) -> Res {
     }
     ast::StrExp::AppStrExp(exp) => {
       st.write(exp.name()?.text());
-      st.write(" (");
-      let mut needs_end_indent = false;
-      for arg in exp.app_str_exp_args() {
-        match arg {
-          ast::AppStrExpArg::AppStrExpArgStrExp(arg) => get_str_exp(st, cfg, arg.str_exp()?)?,
-          ast::AppStrExpArg::Dec(arg) => {
-            needs_end_indent = true;
-            st.write("\n");
-            let new_cfg = cfg.indented();
-            new_cfg.output_indent(st);
-            get_dec(st, new_cfg, std::iter::once(arg))?;
-            st.write("\n");
+      for grp in exp.app_str_exp_arg_groups() {
+        st.write(" (");
+        let mut needs_end_indent = false;
+        for arg in grp.app_str_exp_args() {
+          match arg {
+            ast::AppStrExpArg::AppStrExpArgStrExp(arg) => get_str_exp(st, cfg, arg.str_exp()?)?,
+            ast::AppStrExpArg::Dec(arg) => {
+              needs_end_indent = true;
+              st.write("\n");
+              let new_cfg = cfg.indented();
+              new_cfg.output_indent(st);
+              get_dec(st, new_cfg, std::iter::once(arg))?;
+              st.write("\n");
+            }
           }
         }
+        if needs_end_indent {
+          cfg.output_indent(st);
+        }
+        st.write(")");
       }
-      if needs_end_indent {
-        cfg.output_indent(st);
-      }
-      st.write(")");
     }
     ast::StrExp::LetStrExp(exp) => in_end(
       st,

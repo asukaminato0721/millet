@@ -11,6 +11,18 @@ use sml_statics_types::{info::ValEnv, sym::Sym, util::apply_bv};
 pub(crate) struct TyRealization(FxHashMap<Sym, TyScheme>);
 
 impl TyRealization {
+  pub(crate) fn from_map(map: FxHashMap<Sym, TyScheme>) -> Self {
+    Self(map)
+  }
+
+  pub(crate) fn into_map(self) -> FxHashMap<Sym, TyScheme> {
+    self.0
+  }
+
+  pub(crate) fn is_empty(&self) -> bool {
+    self.0.is_empty()
+  }
+
   pub(crate) fn clear(&mut self) {
     self.0.clear();
   }
