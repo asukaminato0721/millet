@@ -377,9 +377,9 @@ fn get_matcher(
     notes.introduce(res_ty, idx);
   }
   let mut pats = Vec::<Pat>::new();
-  st.syms_tys.tys.inc_meta_var_rank();
   // @def(14)
   for arm in matcher {
+    st.syms_tys.tys.inc_meta_var_rank();
     let mut ve = ValEnv::default();
     let cfg = pat::Cfg { inner: cfg, gz: Generalizable::Sometimes, rec: false };
     let (pm_pat, pat_ty) = pat::get(st, cfg, ars, cx, &mut ve, arm.pat);
@@ -394,8 +394,8 @@ fn get_matcher(
     unify(st, arm.pat.map_or(idx, Into::into), param_ty, pat_ty);
     unify(st, arm.exp.map_or(idx, Into::into), res_ty, exp_ty);
     pats.push(pm_pat);
+    st.syms_tys.tys.dec_meta_var_rank();
   }
-  st.syms_tys.tys.dec_meta_var_rank();
   (pats, param_ty, res_ty)
 }
 

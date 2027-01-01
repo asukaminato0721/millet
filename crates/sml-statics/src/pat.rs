@@ -143,9 +143,9 @@ fn get_(
           (data.sym, Vec::new(), ty)
         }
         TyData::Fn(data) => {
-          ty_scheme = Some(TyScheme {
-            bound_vars: val_info.ty_scheme.bound_vars.clone(),
-            ty: match st.syms_tys.tys.data(val_info.ty_scheme.ty) {
+          ty_scheme = Some(TyScheme::new(
+            val_info.ty_scheme.bound_vars.clone(),
+            match st.syms_tys.tys.data(val_info.ty_scheme.ty) {
               TyData::Fn(data) => data.res,
               _ => {
                 // NOTE: @test(pat::weird_pat_fn_1) was supposed to exercise this code path, but
@@ -156,7 +156,7 @@ fn get_(
                 return None;
               }
             },
-          });
+          ));
           defs.extend(val_info.defs.iter().copied());
           let sym = match st.syms_tys.tys.data(data.res) {
             TyData::Con(data) => data.sym,

@@ -92,5 +92,5 @@ pub fn n_ary_con(tys: &mut Tys, bound_vars: BoundTyVars, sym: Sym) -> TyScheme {
   let args: Vec<_> =
     BoundTyVar::iter_for(bound_vars.iter()).map(|(bv, _)| Ty::bound_var(bv)).collect();
   let ty = tys.con(args, sym);
-  TyScheme { bound_vars, ty }
+  TyScheme::new(bound_vars, ty)
 }

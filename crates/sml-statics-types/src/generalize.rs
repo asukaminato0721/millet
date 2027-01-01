@@ -2,8 +2,9 @@
 
 use crate::overload;
 use crate::ty::{
-  BoundTyVar, BoundTyVarData, BoundTyVars, MetaTyVarData, MetaTyVarDisplayData, RecordData, Ty,
-  TyData, TyKind, TyScheme, TyVarKind, Tys, UnresolvedRecordMetaTyVar, UnsolvedMetaTyVarKind,
+  BoundTyVar, BoundTyVarData, BoundTyVars, GenSite, MetaTyVarData, MetaTyVarDisplayData,
+  RecordData, Ty, TyData, TyKind, TyScheme, TyVarKind, Tys, UnresolvedRecordMetaTyVar,
+  UnsolvedMetaTyVarKind,
 };
 use fast_hash::FxHashMap;
 use std::collections::BTreeMap;
@@ -43,17 +44,25 @@ impl FixedTyVars {
 /// Upon internal error.
 pub fn get(tys: &mut Tys, fixed: FixedTyVars, ty: Ty) -> Result<TyScheme> {
   let mut meta = FxHashMap::<idx::Idx, Option<BoundTyVar>>::default();
+  let mut free = Vec::<Ty>::new();
   // assigning 'ranks' to meta vars is all in service of allowing `meta` to be computed efficiently.
   // if we did not, we would have to traverse a whole `Env` to know what ty vars are present in it,
   // and subtract those vars from the vars in `ty`.
   tys.unsolved_meta_vars(ty, &mut |mv, data| {
     if tys.is_generalizable(data.rank) {
       meta.insert(mv.idx, None);
+    } else {
+      free.push(mv);
     }
   });
-  let mut st = St { fixed, meta, bound: Vec::new(), tys };
+  for mv in free {
+    tys.record_scope_meta_var(mv);
+  }
+  let site = if meta.is_empty() && fixed.0.is_empty() { None } else { tys.start_gen_site() };
+  let mut st = St { fixed, meta, bound: Vec::new(), site, tys };
   let ty = go(&mut st, ty)?;
-  Ok(TyScheme { bound_vars: st.bound, ty })
+  let gen_site = (!st.bound.is_empty()).then_some(site).flatten();
+  Ok(TyScheme { bound_vars: st.bound, ty, gen_site })
 }
 
 /// Generalizes a type **without meta vars** into a type scheme, by replacing any fixed vars from
@@ -76,16 +85,17 @@ pub fn get_fixed(tys: &mut Tys, mut fixed: FixedTyVars, ty: Ty) -> TyScheme {
     let new_bv = BoundTyVar::add_to_binder(&mut bound, |_| BoundTyVarData::Named(ty_var));
     *bv = Some(new_bv);
   }
-  let mut st = St { fixed, meta: FxHashMap::default(), bound, tys };
+  let mut st = St { fixed, meta: FxHashMap::default(), bound, site: None, tys };
   let ty = go(&mut st, ty).expect("should be no meta vars at all, much less record ones");
   assert!(st.meta.is_empty(), "should be no meta vars");
-  TyScheme { bound_vars: st.bound, ty }
+  TyScheme::new(st.bound, ty)
 }
 
 struct St<'a> {
   fixed: FixedTyVars,
   meta: FxHashMap<idx::Idx, Option<BoundTyVar>>,
   bound: BoundTyVars,
+  site: Option<GenSite>,
   tys: &'a mut Tys,
 }
 
@@ -100,7 +110,8 @@ fn go(st: &mut St<'_>, ty: Ty) -> Result<Ty> {
         UnsolvedMetaTyVarKind::Kind(kind) => match kind {
           TyVarKind::Regular | TyVarKind::Equality => {
             let new_bv = BoundTyVar::add_to_binder(&mut st.bound, |_| BoundTyVarData::Kind(kind));
-            st.tys.unsolved_meta_var(ty).display = MetaTyVarDisplayData::Generalized(new_bv);
+            st.tys.unsolved_meta_var(ty).display =
+              MetaTyVarDisplayData::Generalized { bv: new_bv, site: st.site };
             *bv = Some(new_bv);
             Ok(Ty::bound_var(new_bv))
           }

@@ -323,5 +323,5 @@ where
     ty = Some(Ty::bound_var(bv));
     BoundTyVarData::Kind(kind)
   });
-  TyScheme { bound_vars, ty: f(tys, ty.unwrap()) }
+  TyScheme::new(bound_vars, f(tys, ty.unwrap()))
 }

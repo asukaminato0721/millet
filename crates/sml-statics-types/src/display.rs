@@ -3,7 +3,7 @@
 use crate::sym::{Sym, Syms};
 use crate::ty::{
   BoundTyVarData, BoundTyVars, MetaTyVarDisplayData, RecordData, Ty, TyData, TyScheme, TyVarKind,
-  UnsolvedMetaTyVarKind,
+  Tys, UnsolvedMetaTyVarKind,
 };
 use crate::{St, notes, unify::Incompatible};
 use fmt_util::comma_seq;
@@ -42,8 +42,9 @@ impl TyScheme {
   /// Returns a value that displays this.
   #[must_use]
   pub fn display<'a>(&'a self, st: &'a St, lines: config::DiagnosticLines) -> impl fmt::Display {
+    let offset = self.gen_site.map_or(0, |site| st.tys.gen_site_offset(site));
     TyDisplay {
-      cx: TyDisplayCx { bound_vars: Some(&self.bound_vars), named: None, st },
+      cx: TyDisplayCx { bound_vars: Some((&self.bound_vars, offset)), named: None, st },
       ty: self.ty,
       prec: TyPrec::Arrow,
       pretty: Pretty::from_diagnostic_lines(lines),
@@ -94,7 +95,7 @@ impl Pretty {
 
 #[derive(Clone, Copy)]
 struct TyDisplayCx<'a> {
-  bound_vars: Option<&'a BoundTyVars>,
+  bound_vars: Option<(&'a BoundTyVars, usize)>,
   named: Option<notes::NamedTys<'a>>,
   st: &'a St,
 }
@@ -122,12 +123,13 @@ impl fmt::Display for TyDisplay<'_> {
     match self.cx.st.tys.data(self.ty) {
       TyData::None => f.write_str("_")?,
       TyData::BoundVar(bv) => {
-        let vars = self.cx.bound_vars.expect("should only find BoundVar with a BoundTyVars");
+        let (vars, offset) =
+          self.cx.bound_vars.expect("should only find BoundVar with a BoundTyVars");
         match bv.index_into(vars) {
           BoundTyVarData::Kind(kind) => match kind {
             // NOTE this can clash with explicitly named ty vars, but currently they do not mix
-            TyVarKind::Regular => bv.name(false).fmt(f)?,
-            TyVarKind::Equality => bv.name(true).fmt(f)?,
+            TyVarKind::Regular => bv.name(false, offset).fmt(f)?,
+            TyVarKind::Equality => bv.name(true, offset).fmt(f)?,
             TyVarKind::Overloaded(ov) => ov.fmt(f)?,
           },
           BoundTyVarData::Named(name) => name.fmt(f)?,
@@ -135,8 +137,8 @@ impl fmt::Display for TyDisplay<'_> {
       }
       TyData::UnsolvedMetaVar(mv) => match &mv.kind {
         UnsolvedMetaTyVarKind::Kind(kind) => match kind {
-          TyVarKind::Regular => mv.display.display(false).fmt(f)?,
-          TyVarKind::Equality => mv.display.display(true).fmt(f)?,
+          TyVarKind::Regular => mv.display.display(&self.cx.st.tys, false).fmt(f)?,
+          TyVarKind::Equality => mv.display.display(&self.cx.st.tys, true).fmt(f)?,
           TyVarKind::Overloaded(ov) => ov.fmt(f)?,
         },
         UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => {
@@ -311,21 +313,22 @@ impl fmt::Display for SymDisplay<'_> {
 }
 
 impl MetaTyVarDisplayData {
-  fn display(self, equality: bool) -> impl fmt::Display {
-    MetaTyVarDisplay { data: self, equality }
+  fn display(self, tys: &Tys, equality: bool) -> impl fmt::Display {
+    MetaTyVarDisplay { data: self, tys, equality }
   }
 }
 
-struct MetaTyVarDisplay {
+struct MetaTyVarDisplay<'a> {
   data: MetaTyVarDisplayData,
+  tys: &'a Tys,
   equality: bool,
 }
 
-impl fmt::Display for MetaTyVarDisplay {
+impl fmt::Display for MetaTyVarDisplay<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self.data {
-      MetaTyVarDisplayData::Unknown => f.write_str("_"),
-      MetaTyVarDisplayData::Generalized(bv) => bv.name(self.equality).fmt(f),
+    match self.tys.meta_var_display_index(self.data) {
+      None => f.write_str("_"),
+      Some(idx) => sml_hir::UnutterableTyVar::new(self.equality, idx).fmt(f),
     }
   }
 }

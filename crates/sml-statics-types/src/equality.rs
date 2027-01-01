@@ -159,7 +159,7 @@ pub fn get_ty_info(syms: &Syms, tys: &mut Tys, ty_info: TyInfo) -> Result {
   get_ty_scheme(syms, tys, &ty_info.ty_scheme)?;
   all(ty_info.val_env.into_iter().map(|(_, vi)| match tys.data(vi.ty_scheme.ty) {
     TyData::Fn(data) => {
-      let param_ty_scheme = TyScheme { bound_vars: vi.ty_scheme.bound_vars, ty: data.param };
+      let param_ty_scheme = TyScheme::new(vi.ty_scheme.bound_vars, data.param);
       get_ty_scheme(syms, tys, &param_ty_scheme)
     }
     _ => Ok(()),

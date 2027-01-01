@@ -3,6 +3,7 @@
 #![allow(clippy::module_name_repetitions)]
 
 use crate::{data, overload, sym::Sym};
+use fast_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
 
 /// Storage of all the semantic types.
@@ -16,6 +17,12 @@ pub struct Tys {
   record: data::Map<RecordData>,
   con: data::Map<ConData>,
   fn_: data::Map<FnData>,
+  /// Active scope meta vars per rank > 0. Only for display, never for typechecking.
+  scope_mvs: Vec<Vec<Ty>>,
+  /// Set of all meta vars currently in `scope_mvs`, to avoid duplicates.
+  scope_mvs_set: FxHashSet<Ty>,
+  /// Generalization sites for nested bindings. Only for display, never for typechecking.
+  gen_sites: Vec<GenSiteData>,
 }
 
 impl Default for Tys {
@@ -27,6 +34,9 @@ impl Default for Tys {
       record: data::Map::default(),
       con: data::Map::default(),
       fn_: data::Map::default(),
+      scope_mvs: Vec::new(),
+      scope_mvs_set: FxHashSet::default(),
+      gen_sites: Vec::new(),
     };
     // @sync(special_sym_order)
     for (sym, ty) in [
@@ -66,6 +76,9 @@ impl Tys {
     let ret = Ty { kind: TyKind::MetaVar, idx: idx::Idx::new(self.meta_var_data.len()) };
     let umv = UnsolvedMetaTyVarData { rank, display: MetaTyVarDisplayData::Unknown, kind };
     self.meta_var_data.push(MetaTyVarData::Unsolved(umv));
+    if matches!(g, Generalizable::Sometimes) {
+      self.record_scope_meta_var(ret);
+    }
     ret
   }
 
@@ -129,11 +142,75 @@ impl Tys {
   /// Increases the rank for fresh meta vars.
   pub fn inc_meta_var_rank(&mut self) {
     self.meta_var_rank += 1;
+    self.scope_mvs.push(Vec::new());
   }
 
   /// Decreases the rank for fresh meta vars.
   pub fn dec_meta_var_rank(&mut self) {
     self.meta_var_rank -= 1;
+    if let Some(mvs) = self.scope_mvs.pop() {
+      for mv in mvs {
+        self.scope_mvs_set.remove(&mv);
+      }
+    }
+  }
+
+  pub(crate) fn record_scope_meta_var(&mut self, mv: Ty) {
+    if let Some(scope) = self.scope_mvs.last_mut()
+      && self.scope_mvs_set.insert(mv)
+    {
+      scope.push(mv);
+    }
+  }
+
+  pub(crate) fn start_gen_site(&mut self) -> Option<GenSite> {
+    if self.scope_mvs_set.is_empty() {
+      return None;
+    }
+    let outer_mvs = self.scope_mvs.iter().flatten().copied().collect();
+    let site = GenSite(idx::Idx::new(self.gen_sites.len()));
+    self.gen_sites.push(GenSiteData { rank: self.meta_var_rank, outer_mvs });
+    Some(site)
+  }
+
+  pub(crate) fn gen_site_offset(&self, site: GenSite) -> usize {
+    let mut cache = FxHashMap::<GenSite, usize>::default();
+    self.gen_site_offset_go(site, &mut cache)
+  }
+
+  fn gen_site_offset_go(&self, site: GenSite, cache: &mut FxHashMap<GenSite, usize>) -> usize {
+    if let Some(&offset) = cache.get(&site) {
+      return offset;
+    }
+    let data = &self.gen_sites[site.0.to_usize()];
+    let mut offset = 0usize;
+    for &mv in &data.outer_mvs {
+      self.unsolved_meta_vars(mv, &mut |_, umv| {
+        if let MetaTyVarDisplayData::Generalized { bv, site: mv_site } = umv.display {
+          let mv_offset = match mv_site {
+            None => 0,
+            Some(mv_site) => {
+              let mv_rank = self.gen_sites[mv_site.0.to_usize()].rank;
+              debug_assert!(mv_rank < data.rank);
+              if mv_rank < data.rank { self.gen_site_offset_go(mv_site, cache) } else { 0 }
+            }
+          };
+          offset = offset.max(mv_offset + bv.index() + 1);
+        }
+      });
+    }
+    cache.insert(site, offset);
+    offset
+  }
+
+  pub(crate) fn meta_var_display_index(&self, display: MetaTyVarDisplayData) -> Option<usize> {
+    match display {
+      MetaTyVarDisplayData::Unknown => None,
+      MetaTyVarDisplayData::Generalized { bv, site } => {
+        let offset = site.map_or(0, |site| self.gen_site_offset(site));
+        Some(offset + bv.index())
+      }
+    }
   }
 
   /// Asserts that this ty is an unsolved meta var, and returns its mutable data.
@@ -291,12 +368,16 @@ pub enum TyData {
 pub struct BoundTyVar(idx::Idx);
 
 impl BoundTyVar {
+  pub(crate) fn index(self) -> usize {
+    self.0.to_usize()
+  }
+
   pub(crate) fn index_into<T>(self, xs: &[T]) -> &T {
     &xs[self.0.to_usize()]
   }
 
-  pub(crate) fn name(self, equality: bool) -> sml_hir::UnutterableTyVar {
-    sml_hir::UnutterableTyVar::new(equality, self.0.to_usize())
+  pub(crate) fn name(self, equality: bool, offset: usize) -> sml_hir::UnutterableTyVar {
+    sml_hir::UnutterableTyVar::new(equality, self.0.to_usize() + offset)
   }
 
   pub(crate) fn iter_for<I, T>(xs: I) -> impl Iterator<Item = (Self, T)>
@@ -347,11 +428,21 @@ pub struct UnsolvedMetaTyVarData {
   pub kind: UnsolvedMetaTyVarKind,
 }
 
+/// A generalization site. MUST only be used for display, MUST NOT be used for typechecking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct GenSite(idx::Idx);
+
+#[derive(Debug, Clone)]
+pub(crate) struct GenSiteData {
+  rank: u16,
+  outer_mvs: Vec<Ty>,
+}
+
 /// MUST only be used to better display this meta var. MUST NOT be used for typechecking.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum MetaTyVarDisplayData {
   Unknown,
-  Generalized(BoundTyVar),
+  Generalized { bv: BoundTyVar, site: Option<GenSite> },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -435,13 +526,22 @@ pub struct TyScheme {
   pub bound_vars: BoundTyVars,
   /// The type. It may contain bound variables.
   pub ty: Ty,
+  /// The generalization site, if nested. MUST only be used for display, MUST NOT be used for
+  /// typechecking.
+  pub(crate) gen_site: Option<GenSite>,
 }
 
 impl TyScheme {
+  /// Returns a new type scheme.
+  #[must_use]
+  pub fn new(bound_vars: BoundTyVars, ty: Ty) -> Self {
+    Self { bound_vars, ty, gen_site: None }
+  }
+
   /// "Zero" as in this type scheme binds zero variables.
   #[must_use]
   pub fn zero(ty: Ty) -> Self {
-    Self { bound_vars: Vec::new(), ty }
+    Self::new(Vec::new(), ty)
   }
 }
 
