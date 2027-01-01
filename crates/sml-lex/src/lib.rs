@@ -96,6 +96,43 @@ impl Error {
   pub fn severity(&self) -> Severity {
     Severity::Error
   }
+
+  /// Returns a hint for how to fix this error.
+  #[must_use]
+  pub fn hint(&self) -> Option<&'static str> {
+    let ret = match self.kind {
+      ErrorKind::InvalidSource => "use only allowed ASCII source characters",
+      ErrorKind::UnclosedComment => "close the comment with `*)`",
+      ErrorKind::IncompleteTyVar => "use a valid type variable name such as `'a`",
+      ErrorKind::String(string::Error::Unclosed) => {
+        "close the string literal with `\"`, or escape inner quotes with `\\\"`"
+      }
+      ErrorKind::Num(num::Error::NegativeWordLit) => {
+        "use a signed type like `int`, or remove the negative sign `~`"
+      }
+      ErrorKind::WrongLenCharLit => {
+        "make the character literal 1 byte long, or use a string literal"
+      }
+      ErrorKind::Num(num::Error::MissingDigitsInNumLit) => {
+        "add digits to complete the number literal"
+      }
+      ErrorKind::String(string::Error::InvalidEscape) => "use a valid SML string escape sequence",
+      ErrorKind::String(string::Error::NonWhitespaceInContinuation) => {
+        "ensure string continuations (`\\ ... \\`) contain only whitespace"
+      }
+      ErrorKind::NameStartingWithUnderscore => {
+        "rename the identifier so it does not start with `_`"
+      }
+      ErrorKind::Num(num::Error::Overflow) => "use a smaller number literal",
+      ErrorKind::Num(num::Error::TrailingSuffix) => {
+        "separate the number literal from the following identifier with whitespace"
+      }
+      ErrorKind::Underscore => {
+        "enable `language.successor-ml.num-underscore` in `millet.toml`, or remove `_` from the number literal"
+      }
+    };
+    Some(ret)
+  }
 }
 
 /// Returns a [`Lex`] of the input.

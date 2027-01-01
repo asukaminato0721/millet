@@ -13,6 +13,8 @@ pub struct Diagnostic<R> {
   pub code: diagnostic::Code,
   /// The severity.
   pub severity: diagnostic::Severity,
+  /// A hint for how to fix this diagnostic.
+  pub hint: Option<String>,
   /// More info.
   pub more_info: Vec<MoreInfo<R>>,
 }
@@ -26,6 +28,7 @@ impl<R> Diagnostic<R> {
       message: "comment prevents formatting".to_owned(),
       code: diagnostic::Code::n(6001),
       severity: diagnostic::Severity::Warning,
+      hint: Some("move, merge, or remove the comment, or disable automatic formatting".to_owned()),
       more_info: Vec::new(),
     }
   }
@@ -85,6 +88,7 @@ where
         message: err.to_string(),
         code: err.code(),
         severity: err.severity(),
+        hint: err.hint().map(ToOwned::to_owned),
         more_info: Vec::new(),
       })
     }))
@@ -95,6 +99,7 @@ where
         message: err.to_string(),
         code: err.code(),
         severity: err.severity(),
+        hint: err.hint().map(ToOwned::to_owned),
         more_info: Vec::new(),
       })
     }))
@@ -105,6 +110,7 @@ where
         message: err.to_string(),
         code: err.code(),
         severity: err.severity(),
+        hint: err.hint(),
         more_info: Vec::new(),
       })
     }))
@@ -128,6 +134,7 @@ where
         message: err.display(syms_tys, options.lines).to_string(),
         code: err.code(),
         severity: err.severity(),
+        hint: err.hint(),
         more_info,
       })
     }));

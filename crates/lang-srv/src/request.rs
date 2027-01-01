@@ -68,7 +68,10 @@ fn go(st: &mut St, mut r: Request) -> ControlFlow<Result<()>, Request> {
     let range = convert::analysis_range(params.range);
     let mut actions = Vec::<lsp_types::CodeActionOrCommand>::new();
     if let Some((range, new_text)) = st.analysis.fill_case(path.wrap(range.start)) {
-      actions.push(convert::quick_fix("Fill case".to_owned(), url, range, new_text));
+      actions.push(convert::quick_fix("Fill case".to_owned(), url.clone(), range, new_text));
+    }
+    for qf in st.analysis.quick_fixes(path.wrap(range)) {
+      actions.push(convert::quick_fix(qf.title, url.clone(), qf.range, qf.new_text));
     }
     st.cx.send_response(Response::new_ok(id, actions));
     Ok(())

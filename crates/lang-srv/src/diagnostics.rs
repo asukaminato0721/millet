@@ -10,16 +10,13 @@ pub(crate) fn try_publish(st: &mut St) -> bool {
   let Some(root) = &mut st.root else { return false };
   let mut input_diagnostics = FxHashMap::<Url, Vec<lsp_types::Diagnostic>>::default();
   for err in &root.input.errors {
-    let did_send_as_diagnostic = if st.cx.fs.is_file(err.abs_path()) {
-      match convert::file_url(err.abs_path()) {
+    let did_send_as_diagnostic = st.cx.fs.is_file(err.abs_path())
+      && match convert::file_url(err.abs_path()) {
         Ok(url) => {
-          let d = convert::diagnostic(
+          let d = convert::input_diagnostic(
             &url,
-            err.display(root.path.as_path()).to_string(),
-            err.range(),
-            err.code(),
-            err.severity(),
-            Vec::new(),
+            root.path.as_path(),
+            err,
             st.cx.options.diagnostics.more_info_hint.0,
           );
           input_diagnostics.entry(url).or_default().push(d);
@@ -29,10 +26,7 @@ pub(crate) fn try_publish(st: &mut St) -> bool {
           log::error!("couldn't get path as a file url: {e:#}");
           false
         }
-      }
-    } else {
-      false
-    };
+      };
     if !did_send_as_diagnostic {
       st.cx.show_error(
         format!(

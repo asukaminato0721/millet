@@ -179,6 +179,46 @@ impl Error {
     Severity::Error
   }
 
+  /// Returns a hint for how to fix this error.
+  #[must_use]
+  pub fn hint(&self) -> Option<&'static str> {
+    let ret = match *self.kind {
+      ErrorKind::Io(_) => "inspect the error for the underlying I/O cause",
+      ErrorKind::MultipleRoots(_, _) => {
+        "select the root group file with `workspace.root` in `millet.toml`"
+      }
+      ErrorKind::NoRoot(_) => {
+        "open a directory with a `.mlb` or `.cm` file, create one, or set `workspace.root` in `millet.toml`"
+      }
+      ErrorKind::NotGroup => "only specify paths ending in `.mlb` or `.cm` as group paths",
+      ErrorKind::CouldNotParseConfig(_) => {
+        "ensure `millet.toml` is valid TOML matching the expected format"
+      }
+      ErrorKind::InvalidConfigVersion(_) => "set `version = 1` in `millet.toml`",
+      ErrorKind::Cm(_) => "use only the subset of CM syntax supported by Millet",
+      ErrorKind::Mlb(_) => "use only the subset of MLB syntax supported by Millet",
+      ErrorKind::Cycle => "break the dependency cycle between group files",
+      ErrorKind::Duplicate(_) => "use different names, or remove `and` to allow shadowing",
+      ErrorKind::InvalidErrorCode(_, _) => {
+        "make the key in the `[diagnostics]` table a numeric error code"
+      }
+      ErrorKind::SourcePathNotInFiles => "include the exported source path in the list of members",
+      ErrorKind::GlobPattern(_) => "fix the glob pattern syntax",
+      ErrorKind::EmptyGlob(_) => {
+        "change the glob pattern to match at least one path, or create a matching file"
+      }
+      ErrorKind::FunSig => "avoid using `funsig` in exports and SML code",
+      ErrorKind::NonUtf8Path => "rename the file to a valid UTF-8 filename",
+      ErrorKind::EmptyStrInPath(_) => {
+        "avoid consecutive `.` or empty segments in dot-separated paths"
+      }
+      ErrorKind::LibraryEmptyExport => {
+        "list exports between `Library` and `is`, or use `Group is` to export everything"
+      }
+    };
+    Some(ret)
+  }
+
   /// Returns a value that displays this.
   ///
   /// Any paths in the error will be relative to `root` if they are contained in `root`.

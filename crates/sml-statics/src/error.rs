@@ -366,4 +366,157 @@ impl Error {
   pub fn events(&self) -> Option<&notes::Events> {
     if let ErrorKind::Unify(_, _, _, events) = &self.kind { Some(events) } else { None }
   }
+
+  /// Returns a hint for how to fix this error.
+  #[must_use]
+  pub fn hint(&self) -> Option<String> {
+    let ret = match &self.kind {
+      ErrorKind::Unsupported(_) => "avoid unsupported constructs",
+      ErrorKind::Undefined(_, name) => {
+        if let Some(sug) = suggestion::get(name.as_str()) {
+          return Some(format!("replace `{name}` with `{sug}`"));
+        }
+        "check spelling and case, qualify with a structure name if needed, or define it before use"
+      }
+      ErrorKind::Duplicate(_, _) => "use different names, or avoid `and` to allow shadowing",
+      ErrorKind::Missing(_, _) => {
+        "provide definitions for the missing items required by the signature"
+      }
+      ErrorKind::Extra(_, _) => "remove the extra item or add it to the signature",
+      ErrorKind::Unify(un, _, _, _) => match un {
+        unify::Error::Circularity(_) => {
+          "check if a recursive call has too many or too few arguments, or add type annotations"
+        }
+        unify::Error::Incompatible(_) => {
+          "consider adding type annotations to narrow down where the types diverge"
+        }
+      },
+      ErrorKind::DuplicateLab(_) => "use distinct label names, or remove the duplicate row",
+      ErrorKind::RealPat => {
+        "check whether the `real` is within an epsilon using `Real.abs` instead of pattern matching"
+      }
+      ErrorKind::UnreachablePattern => {
+        "make earlier patterns more specific, or remove this unreachable pattern"
+      }
+      ErrorKind::NonExhaustiveCase(_) => "add patterns matching the missing cases",
+      ErrorKind::NonExhaustiveBinding(_) => {
+        "use a `case` expression to handle all variants instead"
+      }
+      ErrorKind::PatValIdStatus => {
+        "pattern match on constructors/literals directly, or compare values with `=`"
+      }
+      ErrorKind::ConPatMustNotHaveArg => {
+        "remove the argument from the constructor pattern, or define the constructor with an argument"
+      }
+      ErrorKind::ConPatMustHaveArg => {
+        "add an argument (e.g. `_`) to the constructor pattern, or define the constructor without an argument"
+      }
+      ErrorKind::InvalidAsPatName(_) => "use a valid variable name on the left-hand side of `as`",
+      ErrorKind::TyEscape(_) => {
+        "extend the scope of the type, prevent its values from escaping, or adjust type variable bindings"
+      }
+      ErrorKind::ValRecExpNotFn => {
+        "ensure the right-hand side of `val rec` is a `fn` expression, or use `fun`"
+      }
+      ErrorKind::WrongNumTyArgs(want, _) => {
+        let s = if *want == 1 { "" } else { "s" };
+        return Some(format!("pass {want} type argument{s}"));
+      }
+      ErrorKind::ExnCopyNotExnIdStatus(_, _) => {
+        "only use an exception on the right-hand side of an exception copy declaration"
+      }
+      ErrorKind::InvalidRebindName(_) => {
+        "choose a different name; built-in names like `true`, `false`, `nil`, `::`, and `ref` cannot be rebound"
+      }
+      ErrorKind::WrongIdStatus(_) => {
+        "ensure the structure and signature agree on whether the item is a value, constructor, or exception"
+      }
+      ErrorKind::UnresolvedRecordTy(_) => {
+        "add a type annotation to specify the record fields, or avoid `...` in the pattern"
+      }
+      ErrorKind::OrPatNotSameBindings(_) => {
+        "ensure all alternatives in an or-pattern bind the same variable names with matching types"
+      }
+      ErrorKind::DecNotAllowedHere => {
+        "declare signatures and functors at the top level (or inside `local`)"
+      }
+      ErrorKind::ExpHole(_) => "replace the hole `_` with an expression of the expected type",
+      ErrorKind::TyHole => "replace the hole `_` with a concrete type",
+      ErrorKind::BindPolymorphicExpansiveExp => {
+        "eta-expand (e.g. `fun f x = ... x`), or add a non-polymorphic type annotation"
+      }
+      ErrorKind::Unused(_, _) => "use the binding, prefix or replace it with `_`, or remove it",
+      ErrorKind::TyVarNotAllowedForTyRhs => {
+        "bind the type variable on the `type`/`datatype` declaration, or remove it from the right-hand side"
+      }
+      ErrorKind::CannotShareTy(_, _) => {
+        "ensure the types being shared are abstract and not already defined"
+      }
+      ErrorKind::CannotRealizeTy(_, _) => {
+        "ensure the type is abstract and not already realized by another `where type`"
+      }
+      ErrorKind::InvalidEq(name) => {
+        if matches!(name.as_str(), "true" | "false") {
+          "simplify the boolean expression instead of comparing with `=` or `<>`"
+        } else {
+          "use pattern matching, `List.null`, or `Option.isSome` instead of comparing with `=` or `<>`"
+        }
+      }
+      ErrorKind::MismatchedFunctorSugar(_) => {
+        "consistently use or omit syntax sugar at both the `functor` definition and application"
+      }
+      ErrorKind::InvalidAppend(AppendArg::Empty) => "remove `@` and the empty list",
+      ErrorKind::InvalidAppend(AppendArg::Singleton) => {
+        "use `::` instead of `@` with a singleton list"
+      }
+      ErrorKind::BoolCase => "use `if ... then ... else ...` instead",
+      ErrorKind::AppFn => "inline the `fn` body, or use `let` or `case`",
+      ErrorKind::Use(_) => {
+        "use a `.mlb` or `.cm` group file to list project files instead of `use`"
+      }
+      ErrorKind::UnreachableHandle => {
+        "make the handled expression able to raise an exception, or remove the `handle`"
+      }
+      ErrorKind::DecWithoutEffect => "cause the declaration to have an effect, or remove it",
+      ErrorKind::Disallowed(_, _, _) => {
+        "avoid using this disallowed item, or allow it in `millet.toml`"
+      }
+      ErrorKind::CanEtaReduce(_) => "simplify `fn x => f x` to `f`",
+      ErrorKind::ShadowInCaseWithSameTy(_, _) => {
+        "use `=` to test equality with the existing variable, or rename the pattern variable to avoid shadowing"
+      }
+      ErrorKind::RecordUpdateNotRecord(_) => {
+        "ensure the expression before `where` has a fully resolved record type (consider adding a type annotation)"
+      }
+      ErrorKind::RecordUpdateExtraRows(_, _) => {
+        "only update fields that exist on the original record"
+      }
+    };
+    Some(ret.to_owned())
+  }
+
+  /// Returns the kind of quick fix available for this error, if any.
+  #[must_use]
+  pub fn quick_fix_kind(&self) -> Option<QuickFixKind<'_>> {
+    match &self.kind {
+      ErrorKind::Undefined(_, name) => suggestion::get(name.as_str())
+        .map(|suggestion| QuickFixKind::ReplaceUndefined { name: name.as_str(), suggestion }),
+      ErrorKind::CanEtaReduce(_) => Some(QuickFixKind::EtaReduce),
+      _ => None,
+    }
+  }
+}
+
+/// A kind of quick fix for a statics error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickFixKind<'a> {
+  /// Replace an undefined name with a suggested built-in name or keyword.
+  ReplaceUndefined {
+    /// The undefined name that was written.
+    name: &'a str,
+    /// The suggested replacement.
+    suggestion: &'static str,
+  },
+  /// Eta-reduce `fn x => f x` to `f`.
+  EtaReduce,
 }

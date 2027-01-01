@@ -33,15 +33,38 @@ pub(crate) fn diagnostics(
     .map(|err| {
       diagnostic(
         file_url,
-        err.message,
-        Some(err.range),
-        err.code,
-        err.severity,
-        err.more_info,
+        DiagnosticInfo {
+          message: err.message,
+          range: Some(err.range),
+          code: err.code,
+          severity: err.severity,
+          hint: err.hint,
+          more_info: err.more_info,
+        },
         more_info_hint,
       )
     })
     .collect()
+}
+
+pub(crate) fn input_diagnostic(
+  file_url: &Url,
+  root: &std::path::Path,
+  err: &input::Error,
+  more_info_hint: bool,
+) -> lsp_types::Diagnostic {
+  diagnostic(
+    file_url,
+    DiagnosticInfo {
+      message: err.display(root).to_string(),
+      range: err.range(),
+      code: err.code(),
+      severity: err.severity(),
+      hint: err.hint().map(ToOwned::to_owned),
+      more_info: Vec::new(),
+    },
+    more_info_hint,
+  )
 }
 
 pub(crate) fn error_url(code: diagnostic::Code) -> Url {
@@ -61,39 +84,45 @@ impl fmt::Display for ClickCodeHint {
   }
 }
 
-pub(crate) fn diagnostic(
-  file_url: &Url,
+struct DiagnosticInfo {
   message: String,
   range: Option<text_pos::RangeUtf16>,
   code: diagnostic::Code,
   severity: diagnostic::Severity,
+  hint: Option<String>,
   more_info: Vec<analysis::diagnostic::MoreInfo<text_pos::RangeUtf16>>,
-  more_info_hint: bool,
-) -> lsp_types::Diagnostic {
-  let url = error_url(code);
+}
+
+fn diagnostic(file_url: &Url, info: DiagnosticInfo, more_info_hint: bool) -> lsp_types::Diagnostic {
+  let url = error_url(info.code);
+  let range = info.range.map_or_default(lsp_range);
+  let hint_info = info.hint.map(|hint| lsp_types::DiagnosticRelatedInformation {
+    location: lsp_types::Location { uri: file_url.clone(), range },
+    message: format!("hint: {hint}"),
+  });
   let more_info_hint = more_info_hint.then(|| lsp_types::DiagnosticRelatedInformation {
     location: lsp_types::Location { uri: url.clone(), range: lsp_types::Range::default() },
-    message: ClickCodeHint { code }.to_string(),
+    message: ClickCodeHint { code: info.code }.to_string(),
   });
-  let related_info: Vec<_> = std::iter::once(more_info_hint)
-    .flatten()
-    .chain(more_info.into_iter().map(|info| lsp_types::DiagnosticRelatedInformation {
-      // TODO use url for this file, not the error url
+  let related_info: Vec<_> = std::iter::empty()
+    .chain(hint_info)
+    .chain(more_info_hint)
+    .chain(info.more_info.into_iter().map(|info| lsp_types::DiagnosticRelatedInformation {
       location: lsp_types::Location { uri: file_url.clone(), range: lsp_range(info.range) },
       message: info.message,
     }))
     .collect();
   lsp_types::Diagnostic {
-    range: range.map_or_default(lsp_range),
-    severity: Some(match severity {
+    range,
+    severity: Some(match info.severity {
       diagnostic::Severity::Warning => lsp_types::DiagnosticSeverity::WARNING,
       diagnostic::Severity::Error => lsp_types::DiagnosticSeverity::ERROR,
     }),
-    code: Some(lsp_types::NumberOrString::Number(code.as_i32())),
+    code: Some(lsp_types::NumberOrString::Number(info.code.as_i32())),
     code_description: Some(lsp_types::CodeDescription { href: url }),
     source: Some("Millet".to_owned()),
-    message,
-    related_information: Some(related_info),
+    message: info.message,
+    related_information: (!related_info.is_empty()).then_some(related_info),
     tags: None,
     data: None,
   }

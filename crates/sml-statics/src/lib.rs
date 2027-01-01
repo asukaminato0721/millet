@@ -24,7 +24,7 @@ pub mod basis;
 pub mod info;
 pub mod path_order;
 
-pub use error::Error;
+pub use error::{Error, QuickFixKind};
 
 /// The result of statics.
 #[derive(Debug)]

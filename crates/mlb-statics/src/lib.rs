@@ -71,6 +71,12 @@ impl Error {
   pub fn severity(&self) -> Severity {
     Severity::Error
   }
+
+  /// Returns a hint for how to fix this error.
+  #[must_use]
+  pub fn hint(&self) -> Option<&'static str> {
+    Some("define the exported item in the source files, or remove it from the group file exports")
+  }
 }
 
 impl fmt::Display for Error {

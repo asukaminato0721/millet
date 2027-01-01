@@ -132,6 +132,9 @@ fn show_input_error(root: &std::path::Path, e: &input::Error) {
   }
   let code = e.code();
   println!(": error[{code}]: {}", e.display(root));
+  if let Some(hint) = e.hint() {
+    println!("  hint: {hint}");
+  }
 }
 
 fn mk_diagnostic<R>(
@@ -150,10 +153,14 @@ where
     path,
     d.range,
   );
-  codespan_reporting::diagnostic::Diagnostic::new(sev)
+  let mut diag = codespan_reporting::diagnostic::Diagnostic::new(sev)
     .with_code(d.code.to_string())
     .with_message(d.message.clone())
-    .with_labels(vec![lab])
+    .with_labels(vec![lab]);
+  if let Some(hint) = &d.hint {
+    diag = diag.with_notes(vec![format!("hint: {hint}")]);
+  }
+  diag
 }
 
 fn main() {

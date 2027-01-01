@@ -301,6 +301,118 @@ impl Error {
       _ => Severity::Error,
     }
   }
+
+  /// Returns a hint for how to fix this error.
+  #[must_use]
+  pub fn hint(&self) -> Option<String> {
+    let ret = match &self.kind {
+      ErrorKind::FunBindMismatchedName(want, _) => {
+        return Some(format!("use `{want}` consistently as the function name in all clauses"));
+      }
+      ErrorKind::FunBindWrongNumPats(_, _) => {
+        "use the same number of patterns in all clauses, or wrap constructor arguments in parentheses"
+      }
+      ErrorKind::InvalidRealLit => "check the real literal syntax",
+      ErrorKind::InvalidNumLab => "use a small positive integer for numeric labels",
+      ErrorKind::ZeroNumLab => "numeric labels start at 1; use a positive integer",
+      ErrorKind::HexNumLab => "use a positive decimal integer for numeric labels",
+      ErrorKind::MultipleRestPatRows => "provide at most one `...` row in a record pattern",
+      ErrorKind::RestPatRowNotLast => "move the `...` row to the end of the record pattern",
+      ErrorKind::RequiresOperand => {
+        "provide at least one operand, or remove the empty declaration/specification"
+      }
+      ErrorKind::DecNotAllowedHere => {
+        "move this declaration to the top level or inside a `struct` or `local`"
+      }
+      ErrorKind::OpBoolBinOp => {
+        "use an anonymous function `fn (a, b) => ...` or a helper function instead"
+      }
+      ErrorKind::ExpNotAllowedHere => "bind the expression with `val _ = ...` or `val it = ...`",
+      ErrorKind::NonSpecDecSyntax => "remove the disallowed syntax from the specification",
+      ErrorKind::UnnecessaryParens => "remove the parentheses",
+      ErrorKind::ComplexBoolExp => {
+        "simplify the boolean expression (e.g. `if e then true else false` -> `e`, `if e then false else true` -> `not e`)"
+      }
+      ErrorKind::OneArmedCase => "use `val` or `let` instead, or add more arms to the `case`",
+      ErrorKind::UnnecessarySemicolon => "remove the semicolon",
+      ErrorKind::MultipleTypedPat => {
+        "use at most one type annotation per pattern, or annotate the function/body type instead"
+      }
+      ErrorKind::MissingRhs(_) => "provide a right-hand side",
+      ErrorKind::InvalidSharingType => "remove the `sharing type` specification",
+      ErrorKind::InvalidEqtype => "change `eqtype` to `type`",
+      ErrorKind::DecHole => "replace or remove the declaration hole",
+      ErrorKind::NotSpec => "move this declaration out of the signature, or remove it",
+      ErrorKind::AsPatLhsNotName => {
+        "ensure the left-hand side of `as` is a variable name (optionally with a type annotation)"
+      }
+      ErrorKind::PatNameIsNameOfContainingFun(flavor) => {
+        return Some(format!(
+          "wrap the inner `{flavor}` in parentheses, or rename the bound variable to avoid shadowing"
+        ));
+      }
+      ErrorKind::EmptyFun => "add at least one parameter to the `fun` binding",
+      ErrorKind::EmptyExpSemiSeq => "add at least one expression to the sequence",
+      ErrorKind::Trailing(sep) => return Some(format!("remove the trailing `{sep}`")),
+      ErrorKind::Disallowed(_) => "allow this feature in `millet.toml`, or remove its usage",
+      ErrorKind::TopLevelOpen => {
+        "scope the `open` inside `local ... in ... end` or `let ... in ... end`, or use qualified names"
+      }
+      ErrorKind::InvalidOpaqueAscription => "use transparent ascription `:` instead of `:>`",
+      ErrorKind::ExceptionCopyRhsNotPath => "use an exception path on the right-hand side of `=`",
+      ErrorKind::EmptyLet => {
+        "replace the `let` expression with its body, or add declarations in `let ... in`"
+      }
+      ErrorKind::EmptyLocal => {
+        "replace the `local` declaration with the declarations in `in ... end`, or add declarations in `local ... in`"
+      }
+      ErrorKind::EmptyRecordPatOrExp => "replace `{}` with `()`",
+      ErrorKind::EmptyRecordTy => "replace `{}` with `unit`",
+      ErrorKind::DiscouragedTopDecKindForSigFun => {
+        "define a single matching top-level declaration, or rename the file to `.sml`"
+      }
+      ErrorKind::NoAsForStringEsImportSpec => "use the `as <name>` form to name the import",
+    };
+    Some(ret.to_owned())
+  }
+
+  /// Returns the kind of quick fix available for this error, if any.
+  #[must_use]
+  pub fn quick_fix_kind(&self) -> Option<QuickFixKind> {
+    let ret = match self.kind {
+      ErrorKind::UnnecessaryParens => QuickFixKind::RemoveParens,
+      ErrorKind::UnnecessarySemicolon => QuickFixKind::RemoveSemicolon,
+      ErrorKind::InvalidEqtype => QuickFixKind::ReplaceEqtypeWithType,
+      ErrorKind::Trailing(Sep::Comma) => QuickFixKind::RemoveTrailingComma,
+      ErrorKind::Trailing(Sep::Semi) => QuickFixKind::RemoveTrailingSemicolon,
+      ErrorKind::InvalidOpaqueAscription => QuickFixKind::ReplaceOpaqueAscription,
+      ErrorKind::EmptyRecordPatOrExp => QuickFixKind::ReplaceEmptyRecordWithUnit,
+      ErrorKind::EmptyRecordTy => QuickFixKind::ReplaceEmptyRecordTyWithUnit,
+      _ => return None,
+    };
+    Some(ret)
+  }
+}
+
+/// A kind of quick fix for a lowering error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickFixKind {
+  /// Remove unnecessary outer parentheses.
+  RemoveParens,
+  /// Remove an unnecessary semicolon.
+  RemoveSemicolon,
+  /// Replace `eqtype` with `type`.
+  ReplaceEqtypeWithType,
+  /// Remove a trailing comma.
+  RemoveTrailingComma,
+  /// Remove a trailing semicolon.
+  RemoveTrailingSemicolon,
+  /// Replace `:>` with `:`.
+  ReplaceOpaqueAscription,
+  /// Replace `{}` with `()`.
+  ReplaceEmptyRecordWithUnit,
+  /// Replace `{}` with `unit`.
+  ReplaceEmptyRecordTyWithUnit,
 }
 
 /// The result of lowering.

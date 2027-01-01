@@ -11,4 +11,4 @@ mod ty;
 mod util;
 
 pub use root::get;
-pub use util::{Error, Lower, Ptrs};
+pub use util::{Error, Lower, Ptrs, QuickFixKind};

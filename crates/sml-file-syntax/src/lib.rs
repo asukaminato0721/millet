@@ -1,5 +1,9 @@
 //! See [`SourceFileSyntax`].
 
+pub use sml_hir_lower;
+pub use sml_lex;
+pub use sml_parse;
+
 /// A source file analyzed at the purely syntactic level.
 #[derive(Debug)]
 pub struct SourceFileSyntax {

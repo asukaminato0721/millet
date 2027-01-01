@@ -3,7 +3,10 @@
 pub mod diagnostic;
 
 mod matcher;
+mod quick_fix;
 mod source_files;
+
+pub use quick_fix::QuickFix;
 
 use fast_hash::FxHashSet;
 use paths::{PathId, PathMap, WithPath};
@@ -107,6 +110,7 @@ impl Analysis {
           message: err.to_string(),
           code: err.code(),
           severity: err.severity(),
+          hint: err.hint().map(ToOwned::to_owned),
           more_info: Vec::new(),
         };
         Some((path, vec![err]))
@@ -253,6 +257,15 @@ impl Analysis {
     let starting_bar = case.matcher().is_some_and(|x| x.arms().count() > 0);
     let case = matcher::display(starting_bar, &variants);
     Some((range, case.to_string()))
+  }
+
+  /// Returns quick fixes available for diagnostics overlapping the given range.
+  #[must_use]
+  pub fn quick_fixes(&self, range: WithPath<RangeUtf16>) -> Vec<QuickFix> {
+    let Some(file) = self.source_files.get(&range.path) else {
+      return Vec::new();
+    };
+    quick_fix::get(file, range.val, self.diagnostics_options.ignore)
   }
 
   /// Format the given file, and return the end position of the file.

@@ -145,4 +145,53 @@ impl Error {
       _ => Severity::Error,
     }
   }
+
+  /// Returns a hint for how to fix this error.
+  #[must_use]
+  pub fn hint(&self) -> Option<&'static str> {
+    let ret = match self.0.inner {
+      ErrorKind::NotInfix(_) => "use the name as non-infix, or declare it with `infix` or `infixr`",
+      ErrorKind::InfixWithoutOp(_) => "use the name infix, or prefix it with `op`",
+      ErrorKind::InvalidFixity => "use a small non-negative integer for fixity",
+      ErrorKind::NegativeFixity => "use a non-negative integer (0 or greater) for fixity",
+      ErrorKind::SameFixityDiffAssoc => {
+        "add parentheses or `op` to disambiguate, or use different fixities or the same associativity"
+      }
+      ErrorKind::Expected(_) => "check for syntax errors here or earlier in the file",
+      ErrorKind::UnnecessaryOp => "remove the unnecessary `op`",
+      ErrorKind::UnmatchedClosingDelimiter => {
+        "remove the stray closing delimiter, or add a matching opening delimiter"
+      }
+      ErrorKind::NeedParensAroundExpHere(_) => "wrap the expression in parentheses",
+    };
+    Some(ret)
+  }
+
+  /// Returns the kind of quick fix available for this error, if any.
+  #[must_use]
+  pub fn quick_fix_kind(&self) -> Option<QuickFixKind> {
+    let ret = match self.0.inner {
+      ErrorKind::InfixWithoutOp(_) => QuickFixKind::AddOp,
+      ErrorKind::UnnecessaryOp => QuickFixKind::RemoveOp,
+      ErrorKind::NeedParensAroundExpHere(_) => QuickFixKind::WrapInParens,
+      ErrorKind::NotInfix(_)
+      | ErrorKind::InvalidFixity
+      | ErrorKind::NegativeFixity
+      | ErrorKind::SameFixityDiffAssoc
+      | ErrorKind::Expected(_)
+      | ErrorKind::UnmatchedClosingDelimiter => return None,
+    };
+    Some(ret)
+  }
+}
+
+/// A kind of quick fix for a parse error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QuickFixKind {
+  /// Insert `op ` before an infix identifier.
+  AddOp,
+  /// Remove an unnecessary `op` keyword.
+  RemoveOp,
+  /// Wrap the expression starting at this error in parentheses.
+  WrapInParens,
 }
