@@ -663,6 +663,22 @@ Path to the `millet-ls` executable.
 
 When set to the empty string `""` (the default), use the path to the one that's pre-built and bundled with the extension.
 
+#### `millet.smlnj.loadDependencies.enable`
+
+- Type: `boolean`
+- Default: `true`
+
+Automatically load preceding project files (from `.mlb` or `.cm` group files) before sending a file or code up to the cursor to SML/NJ.
+
+#### `millet.smlnj.path`
+
+- Type: `string`
+- Default: `""`
+
+Path to the SML/NJ (`sml`) executable.
+
+When set to the empty string `""` (the default), use `sml` from `$PATH`.
+
 <!-- @end vscode-config -->
 
 ### Language server initialization
@@ -815,6 +831,23 @@ In VS Code, all of the above files have some pre-defined snippets. These can be 
 - `print` with newline exp
 
 <!-- @end sml-snippets -->
+
+### (VS Code only) SML/NJ integration
+
+In VS Code, Millet can run an interactive SML/NJ session in an integrated terminal and send code to it from your editor.
+
+Available commands (in the Command Palette and editor context menu):
+
+- **Millet: Start SML/NJ**: Open (or focus) the SML/NJ interactive terminal.
+- **Millet: Restart SML/NJ**: Close and restart the SML/NJ interactive terminal with a fresh environment.
+- **Millet: Send File to SML/NJ**: Load the active SML file into SML/NJ (optionally loading preceding project files from `.mlb` or `.cm` first).
+- **Millet: Send Selection to SML/NJ**: Send the selected text (or current line if nothing is selected) to SML/NJ, appending `;` if needed.
+- **Millet: Send Up to Cursor to SML/NJ**: Load preceding project files and evaluate declarations in the active file up to the cursor, automatically closing enclosing `struct`, `sig`, `functor`, `local`, or `let` blocks.
+- **Millet: Load Project in SML/NJ**: Load the active `.cm` project via `CM.make` or all source files of the active `.mlb` project in order.
+
+Clicking SML/NJ error, warning, or exception backtrace locations (such as `foo.sml:10.5-10.12`) in the terminal jumps directly to the corresponding file and position in the editor.
+
+You can configure the `sml` executable path with [`millet.smlnj.path`](#milletsmlnjpath) and whether preceding project files are loaded automatically with [`millet.smlnj.loadDependencies.enable`](#milletsmlnjloaddependenciesenable).
 
 ### Inline diagnostics
 

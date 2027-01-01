@@ -50,6 +50,7 @@ mod sep;
 mod shadow;
 mod sig;
 mod sig_fun_file;
+mod smlnj;
 mod smoke;
 mod std_basis;
 mod symbolic;

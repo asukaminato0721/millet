@@ -112,8 +112,74 @@
           "type": "string",
           "default": "",
           "markdownDescription": "Path to the `millet-ls` executable.\n\nWhen set to the empty string `\"\"` (the default), use the path to the one that's pre-built and bundled with the extension."
+        },
+        "millet.smlnj.loadDependencies.enable": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically load preceding project files (from `.mlb` or `.cm` group files) before sending a file or code up to the cursor to SML/NJ."
+        },
+        "millet.smlnj.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the SML/NJ (`sml`) executable.\n\nWhen set to the empty string `\"\"` (the default), use `sml` from `$PATH`."
         }
       }
+    },
+    "commands": [
+      {
+        "command": "millet.smlnj.start",
+        "title": "Start SML/NJ",
+        "category": "Millet"
+      },
+      {
+        "command": "millet.smlnj.restart",
+        "title": "Restart SML/NJ",
+        "category": "Millet"
+      },
+      {
+        "command": "millet.smlnj.sendFile",
+        "title": "Send File to SML/NJ",
+        "category": "Millet"
+      },
+      {
+        "command": "millet.smlnj.sendSelection",
+        "title": "Send Selection to SML/NJ",
+        "category": "Millet"
+      },
+      {
+        "command": "millet.smlnj.sendUpToCursor",
+        "title": "Send Up to Cursor to SML/NJ",
+        "category": "Millet"
+      },
+      {
+        "command": "millet.smlnj.loadProject",
+        "title": "Load Project in SML/NJ",
+        "category": "Millet"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "millet.smlnj.sendSelection",
+          "when": "editorLangId == sml && editorHasSelection",
+          "group": "millet.smlnj@1"
+        },
+        {
+          "command": "millet.smlnj.sendUpToCursor",
+          "when": "editorLangId == sml",
+          "group": "millet.smlnj@2"
+        },
+        {
+          "command": "millet.smlnj.sendFile",
+          "when": "editorLangId == sml",
+          "group": "millet.smlnj@3"
+        },
+        {
+          "command": "millet.smlnj.loadProject",
+          "when": "editorLangId == sml || editorLangId == sml-nj-cm || editorLangId == mlb",
+          "group": "millet.smlnj@4"
+        }
+      ]
     },
     "languages": [
       {

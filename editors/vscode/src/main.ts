@@ -5,10 +5,16 @@ import {
   type LanguageClientOptions,
   type ServerOptions,
 } from "vscode-languageclient/node";
+import { SmlnjManager } from "./smlnj";
 
 let client: LanguageClient | null = null;
+let smlnj: SmlnjManager | null = null;
 
 export async function activate(cx: vscode.ExtensionContext) {
+  if (smlnj === null) {
+    smlnj = new SmlnjManager(() => client);
+    cx.subscriptions.push(smlnj);
+  }
   if (client !== null) {
     return;
   }
@@ -46,6 +52,10 @@ export async function activate(cx: vscode.ExtensionContext) {
 }
 
 export async function deactivate() {
+  if (smlnj !== null) {
+    smlnj.dispose();
+    smlnj = null;
+  }
   if (client === null) {
     return;
   }

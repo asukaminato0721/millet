@@ -3,6 +3,7 @@
 pub mod diagnostic;
 
 mod matcher;
+mod smlnj;
 mod source_files;
 
 use fast_hash::FxHashSet;
@@ -28,6 +29,8 @@ pub struct Analysis {
   std_basis: StdBasis,
   diagnostics_options: diagnostic::Options,
   source_files: PathMap<mlb_statics::SourceFile>,
+  source_file_orders: Vec<(PathId, Vec<PathId>)>,
+  num_underscore: bool,
   syms_tys: sml_statics_types::St,
 }
 
@@ -43,6 +46,8 @@ impl Analysis {
       std_basis,
       diagnostics_options,
       source_files: PathMap::default(),
+      source_file_orders: Vec::new(),
+      num_underscore: false,
     }
   }
 
@@ -98,6 +103,8 @@ impl Analysis {
       )
     });
     self.source_files = res.source_files;
+    self.source_file_orders = res.source_file_orders;
+    self.num_underscore = input.lang.successor_ml.num_underscore;
     std::iter::empty()
       .chain(res.mlb_errors.into_iter().filter_map(|err| {
         let path = err.path();
@@ -475,6 +482,87 @@ impl Analysis {
     hints.extend(fun_return_ty_hints);
     Some(hints)
   }
+
+  /// Returns context for evaluating `path` (and optionally a prefix up to `pos`) in SML/NJ.
+  ///
+  /// When `fallback_text` is `Some`, it is parsed as the current contents of `path` when computing
+  /// the prefix up to `pos` (which also works for standalone files not in any group file).
+  #[must_use]
+  pub fn smlnj_context(
+    &self,
+    path: PathId,
+    pos: Option<PositionUtf16>,
+    fallback_text: Option<&str>,
+  ) -> SmlnjContext {
+    let mut ret = SmlnjContext::default();
+    if let Some((group_id, order)) =
+      self.source_file_orders.iter().find(|(_, order)| order.contains(&path))
+    {
+      ret.root_group = Some(*group_id);
+      ret.project_files.clone_from(order);
+      if let Some(idx) = order.iter().position(|&p| p == path) {
+        ret.preceding_files = order[..idx].to_vec();
+      }
+    } else if let Some((group_id, order)) = self.source_file_orders.first() {
+      ret.root_group = Some(*group_id);
+      ret.project_files.clone_from(order);
+    }
+    if let Some(pos) = pos {
+      ret.source = match fallback_text {
+        Some(text) => {
+          let mut fix_env = self
+            .source_files
+            .get(&path)
+            .filter(|sf| !sf.fix_env.is_empty())
+            .map_or_else(|| sml_fixity::STD_BASIS.clone(), |sf| sf.fix_env.clone());
+          let (_, parse) = sml_file_syntax::SourceFileSyntax::lex_and_parse(
+            &mut fix_env,
+            text,
+            self.num_underscore,
+          );
+          let pos_db = PositionDb::new(text);
+          pos_db.text_size_utf16(pos).map(|off| smlnj::source_up_to_offset(&parse.root, text, off))
+        }
+        None => self.source_up_to_cursor(path.wrap(pos)),
+      };
+    }
+    ret
+  }
+
+  /// Returns a valid SML prefix of the analyzed source file at `pos.path` containing declarations
+  /// up to `pos.val`, closing any enclosing `struct`, `sig`, `functor`, `local`, or `let` blocks.
+  #[must_use]
+  pub fn source_up_to_cursor(&self, pos: WithPath<PositionUtf16>) -> Option<String> {
+    let file = self.source_files.get(&pos.path)?;
+    let offset = file.syntax.pos_db.text_size_utf16(pos.val)?;
+    let src = file.syntax.parse.root.syntax().to_string();
+    Some(smlnj::source_up_to_offset(&file.syntax.parse.root, &src, offset))
+  }
+
+  /// Returns a valid SML prefix of raw `contents` containing declarations up to `pos`, closing any
+  /// enclosing `struct`, `sig`, `functor`, `local`, or `let` blocks.
+  #[must_use]
+  pub fn source_up_to_cursor_str(&self, contents: &str, pos: PositionUtf16) -> Option<String> {
+    let mut fix_env = sml_fixity::STD_BASIS.clone();
+    let (_, parse) =
+      sml_file_syntax::SourceFileSyntax::lex_and_parse(&mut fix_env, contents, self.num_underscore);
+    let pos_db = PositionDb::new(contents);
+    let offset = pos_db.text_size_utf16(pos)?;
+    Some(smlnj::source_up_to_offset(&parse.root, contents, offset))
+  }
+}
+
+/// Context for evaluating a file (or prefix up to a cursor) in SML/NJ.
+#[derive(Debug, Default)]
+pub struct SmlnjContext {
+  /// The root group file containing this file (or the first root group in the workspace).
+  pub root_group: Option<PathId>,
+  /// Source files that precede this file in evaluation order.
+  pub preceding_files: Vec<PathId>,
+  /// All source files in the root group in evaluation order.
+  pub project_files: Vec<PathId>,
+  /// If a cursor position was provided, the syntax-aware truncated SML source up to that cursor.
+  pub source: Option<String>,
 }
 
 fn inlay_hint_pat(

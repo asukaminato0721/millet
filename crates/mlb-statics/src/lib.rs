@@ -20,6 +20,8 @@ pub struct MlbStatics {
   ///
   /// NOTE see comment in impl about having files analyzed more than once.
   pub source_files: paths::PathMap<SourceFile>,
+  /// For each root group path, the source files analyzed for that group in evaluation order.
+  pub source_file_orders: Vec<(paths::PathId, Vec<paths::PathId>)>,
 }
 
 /// A source file.
@@ -102,6 +104,7 @@ impl fmt::Display for Item {
 struct St<'a> {
   syms_tys: &'a mut sml_statics_types::St,
   bases: paths::PathMap<MBasis>,
+  group_file_orders: paths::PathMap<Vec<paths::PathId>>,
   source_files: paths::PathMap<SourceFile>,
   mlb_errors: Vec<Error>,
   report_diagnostics: bool,
@@ -157,10 +160,12 @@ pub fn get(
   let mut st = St {
     syms_tys,
     bases: paths::PathMap::default(),
+    group_file_orders: paths::PathMap::default(),
     source_files: paths::PathMap::default(),
     mlb_errors: Vec::new(),
     report_diagnostics: true,
   };
+  let mut source_file_orders = Vec::with_capacity(root_group_paths.len());
   for &path in root_group_paths {
     let std_basis = MBasis {
       fix_env: sml_fixity::STD_BASIS.clone(),
@@ -168,9 +173,17 @@ pub fn get(
       bs: bs.clone(),
     };
     let cx = Cx { source_file_contents, bas_decs, std_basis: &std_basis, lang };
-    get_group_file(&mut st, cx, &mut MBasis::default(), path);
+    let mut order = Vec::new();
+    get_group_file(&mut st, cx, &mut MBasis::default(), &mut order, path);
+    source_file_orders.push((path, order));
   }
-  MlbStatics { mlb_errors: st.mlb_errors, source_files: st.source_files }
+  MlbStatics { mlb_errors: st.mlb_errors, source_files: st.source_files, source_file_orders }
+}
+
+fn push_unique(order: &mut Vec<paths::PathId>, path: paths::PathId) {
+  if !order.contains(&path) {
+    order.push(path);
+  }
 }
 
 fn get_bas_exp(
@@ -179,20 +192,21 @@ fn get_bas_exp(
   path: paths::PathId,
   scope: &MBasis,
   ac: &mut MBasis,
+  order: &mut Vec<paths::PathId>,
   exp: &mlb_hir::BasExp,
 ) {
   match exp {
-    mlb_hir::BasExp::Bas(dec) => get_bas_dec(st, cx, path, scope, ac, dec),
+    mlb_hir::BasExp::Bas(dec) => get_bas_dec(st, cx, path, scope, ac, order, dec),
     mlb_hir::BasExp::Name(name) => match scope.bas_env.get(&name.val) {
       None => st.undef(path, Item::Basis, name.clone()),
       Some(mb) => ac.append(mb.clone()),
     },
     mlb_hir::BasExp::Let(dec, exp) => {
       let mut let_m_basis = MBasis::default();
-      get_bas_dec(st, cx, path, scope, &mut let_m_basis, dec);
+      get_bas_dec(st, cx, path, scope, &mut let_m_basis, order, dec);
       let mut scope = scope.clone();
       scope.append(let_m_basis);
-      get_bas_exp(st, cx, path, &scope, ac, exp);
+      get_bas_exp(st, cx, path, &scope, ac, order, exp);
     }
   }
 }
@@ -203,12 +217,13 @@ fn get_bas_dec(
   path: paths::PathId,
   scope: &MBasis,
   ac: &mut MBasis,
+  order: &mut Vec<paths::PathId>,
   dec: &mlb_hir::BasDec,
 ) {
   match dec {
     mlb_hir::BasDec::Basis(name, exp) => {
       let mut exp_m_basis = MBasis::default();
-      get_bas_exp(st, cx, path, scope, &mut exp_m_basis, exp);
+      get_bas_exp(st, cx, path, scope, &mut exp_m_basis, order, exp);
       ac.bas_env.insert(name.val.clone(), exp_m_basis);
     }
     mlb_hir::BasDec::Open(name) => match scope.bas_env.get(&name.val) {
@@ -217,10 +232,10 @@ fn get_bas_dec(
     },
     mlb_hir::BasDec::Local(local_dec, in_dec) => {
       let mut local_m_basis = MBasis::default();
-      get_bas_dec(st, cx, path, scope, &mut local_m_basis, local_dec);
+      get_bas_dec(st, cx, path, scope, &mut local_m_basis, order, local_dec);
       let mut scope = scope.clone();
       scope.append(local_m_basis);
-      get_bas_dec(st, cx, path, &scope, ac, in_dec);
+      get_bas_dec(st, cx, path, &scope, ac, order, in_dec);
     }
     // NOTE this doesn't do any of the stuff with the side conditions with the ty names and whatnot.
     // those might be necessary.
@@ -238,7 +253,7 @@ fn get_bas_dec(
       mlb_hir::Annotation::DiagnosticsIgnore(ignore) => {
         let old = st.report_diagnostics;
         st.report_diagnostics = !*ignore;
-        get_bas_dec(st, cx, path, scope, ac, dec);
+        get_bas_dec(st, cx, path, scope, ac, order, dec);
         st.report_diagnostics = old;
       }
       mlb_hir::Annotation::Ignore => {}
@@ -249,10 +264,18 @@ fn get_bas_dec(
         let mut fix_env = scope.fix_env.clone();
         let syntax = SourceFileSyntax::new(&mut fix_env, cx.lang, *file_kind, contents);
         get_source_file(st, cx.lang, *path, scope, ac, fix_env, syntax);
+        push_unique(order, *path);
       }
       mlb_hir::PathKind::Group => match st.bases.get(path) {
-        Some(mb) => ac.append(mb.clone()),
-        None => get_group_file(st, cx, ac, *path),
+        Some(mb) => {
+          ac.append(mb.clone());
+          if let Some(group_order) = st.group_file_orders.get(path) {
+            for &p in group_order {
+              push_unique(order, p);
+            }
+          }
+        }
+        None => get_group_file(st, cx, ac, order, *path),
       },
     },
     mlb_hir::BasDec::SourcePathSet(paths) => {
@@ -271,17 +294,18 @@ fn get_bas_dec(
         .map(|(&path, (_, syntax))| (path, (&syntax.lower.arenas, syntax.lower.root.as_slice())))
         .collect();
       assert_eq!(syntaxes.len(), hir_roots.len());
-      let order = sml_statics::path_order::get(st.syms_tys, scope.bs.clone(), hir_roots);
-      assert_eq!(syntaxes.len(), order.len());
+      let topo_order = sml_statics::path_order::get(st.syms_tys, scope.bs.clone(), hir_roots);
+      assert_eq!(syntaxes.len(), topo_order.len());
       // we could make a sequence of source path defs from the order and recurse on that, but doing
       // it like this lets us avoid re-parsing the syntax. it is a little un-DRY though in the sense
       // of largely duplicating the Seq case.
       let mut scope = scope.clone();
-      for path in order {
+      for path in topo_order {
         let mut one_m_basis = MBasis::default();
         let (fix_env, syntax) =
           syntaxes.remove(&path).expect("should have path from order be present");
         get_source_file(st, cx.lang, path, &scope, &mut one_m_basis, fix_env, syntax);
+        push_unique(order, path);
         scope.append(one_m_basis.clone());
         ac.append(one_m_basis);
       }
@@ -290,7 +314,7 @@ fn get_bas_dec(
       let mut scope = scope.clone();
       for dec in decs {
         let mut one_m_basis = MBasis::default();
-        get_bas_dec(st, cx, path, &scope, &mut one_m_basis, dec);
+        get_bas_dec(st, cx, path, &scope, &mut one_m_basis, order, dec);
         scope.append(one_m_basis.clone());
         ac.append(one_m_basis);
       }
@@ -346,13 +370,24 @@ fn get_source_file(
 }
 
 /// Processes a single group file.
-fn get_group_file(st: &mut St<'_>, cx: Cx<'_>, ac: &mut MBasis, path: paths::PathId) {
+fn get_group_file(
+  st: &mut St<'_>,
+  cx: Cx<'_>,
+  ac: &mut MBasis,
+  order: &mut Vec<paths::PathId>,
+  path: paths::PathId,
+) {
   let Some(dec) = cx.bas_decs.get(&path) else {
     cov_mark::hit("no_bas_dec");
     return;
   };
   let mut path_ac = MBasis::default();
-  get_bas_dec(st, cx, path, cx.std_basis, &mut path_ac, dec);
+  let mut group_order = Vec::new();
+  get_bas_dec(st, cx, path, cx.std_basis, &mut path_ac, &mut group_order, dec);
+  for &p in &group_order {
+    push_unique(order, p);
+  }
+  st.group_file_orders.insert(path, group_order);
   st.bases.insert(path, path_ac.clone());
   ac.append(path_ac);
 }

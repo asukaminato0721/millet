@@ -19,6 +19,34 @@ pub(crate) fn handle(st: &mut St, req: Request) {
 /// TODO replace with constant from lsp types after it's updated with 3.17
 const REQUEST_FAILED: i32 = -32803;
 
+/// Custom LSP request for SML/NJ integration (`@sync(smlnj_context)`).
+enum SmlnjContextRequest {}
+
+impl lsp_types::request::Request for SmlnjContextRequest {
+  type Params = SmlnjContextParams;
+  type Result = SmlnjContextResult;
+  const METHOD: &'static str = "millet/smlnjContext";
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SmlnjContextParams {
+  text_document: lsp_types::TextDocumentIdentifier,
+  #[serde(default)]
+  position: Option<lsp_types::Position>,
+  #[serde(default)]
+  text: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SmlnjContextResult {
+  preceding_files: Vec<String>,
+  project_files: Vec<String>,
+  source: Option<String>,
+  cm_file: Option<String>,
+}
+
 #[allow(clippy::too_many_lines)]
 fn go(st: &mut St, mut r: Request) -> ControlFlow<Result<()>, Request> {
   r = helpers::try_req::<lsp_types::request::HoverRequest, _>(r, |id, params| {
@@ -143,6 +171,38 @@ fn go(st: &mut St, mut r: Request) -> ControlFlow<Result<()>, Request> {
       .into_iter()
       .flat_map(|xs| xs.into_iter().map(convert::inlay_hint))
       .collect();
+    st.cx.send_response(Response::new_ok(id, res));
+    Ok(())
+  })?;
+  r = helpers::try_req::<SmlnjContextRequest, _>(r, |id, params| {
+    let pos = params.position.map(convert::analysis_position);
+    let res = if let Ok(path) = convert::url_to_path_id(&mut st.cx.paths, &params.text_document.uri)
+    {
+      let ctx = st.analysis.smlnj_context(path, pos, params.text.as_deref());
+      let path_to_string =
+        |p: paths::PathId| st.cx.paths.get_path(p).as_path().display().to_string();
+      let cm_file = ctx.root_group.and_then(|g| {
+        let p = st.cx.paths.get_path(g).as_path();
+        let is_cm = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cm"));
+        is_cm.then(|| p.display().to_string())
+      });
+      SmlnjContextResult {
+        preceding_files: ctx.preceding_files.into_iter().map(path_to_string).collect(),
+        project_files: ctx.project_files.into_iter().map(path_to_string).collect(),
+        source: ctx.source,
+        cm_file,
+      }
+    } else {
+      let source = pos
+        .zip(params.text.as_deref())
+        .and_then(|(pos, text)| st.analysis.source_up_to_cursor_str(text, pos));
+      SmlnjContextResult {
+        preceding_files: Vec::new(),
+        project_files: Vec::new(),
+        source,
+        cm_file: None,
+      }
+    };
     st.cx.send_response(Response::new_ok(id, res));
     Ok(())
   })?;

@@ -121,7 +121,7 @@ pub(crate) fn lsp_location(
   Some(lsp_types::Location { uri, range: lsp_range(range.val) })
 }
 
-fn analysis_position(pos: lsp_types::Position) -> text_pos::PositionUtf16 {
+pub(crate) fn analysis_position(pos: lsp_types::Position) -> text_pos::PositionUtf16 {
   text_pos::PositionUtf16 { line: pos.line, col: pos.character }
 }
 
