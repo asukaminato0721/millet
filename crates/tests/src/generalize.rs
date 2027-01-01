@@ -79,3 +79,31 @@ fun go n =
 ",
   );
 }
+
+#[test]
+fn no_over_generalize_rest_pat() {
+  check(
+    r"
+fun foo x =
+  let val {a, ...} = x
+  in (a + 1, if a then 1 else 2)
+(**             ^ expected `bool`, found `int` *)
+  end
+and bar () = foo {a = 1}
+",
+  );
+}
+
+#[test]
+fn no_over_generalize_selector_fn() {
+  check(
+    r"
+fun foo x =
+  let val f = fn () => #a x
+  in (f () + 1, if f () then 1 else 2)
+(**                ^^^^ expected `bool`, found `int` *)
+  end
+and bar () = foo {a = 1}
+",
+  );
+}

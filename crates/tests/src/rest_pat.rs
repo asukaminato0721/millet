@@ -106,3 +106,152 @@ fun g (b : bar) = f b
 ",
   );
 }
+
+#[test]
+fn let_val_selector_mutual_rec() {
+  check(
+    r"
+fun foo x =
+  let val a = #a x
+  in a
+  end
+and bar () = foo {a = true}
+
+val _ = foo
+(**     ^^^ hover: { a : bool } -> bool *)
+val _ = bar
+(**     ^^^ hover: unit -> bool *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_resolved_later() {
+  check(
+    r"
+fun foo x =
+  let val a = #a x
+  in (a, x : {a : bool})
+  end
+
+val _ = foo
+(**     ^^^ hover: { a : bool } -> bool * { a : bool } *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_nested() {
+  check(
+    r"
+fun foo x =
+  let val a = #a (#b x)
+  in a
+  end
+and bar () = foo {b = {a = true}}
+
+val _ = foo
+(**     ^^^ hover: { b : { a : bool } } -> bool *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_nested_pat() {
+  check(
+    r"
+fun foo x =
+  let val a = (fn {b = {a, ...}, ...} => a) x
+  in a
+  end
+and bar () = foo {b = {a = true}}
+
+val _ = foo
+(**     ^^^ hover: { b : { a : bool } } -> bool *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_multi_fields() {
+  check(
+    r"
+fun foo x =
+  let
+    val a = #a x
+    val b = #b x
+  in
+    (a, b)
+  end
+and bar () = foo {a = true, b = 1}
+
+val _ = foo
+(**     ^^^ hover: { a : bool, b : int } -> bool * int *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_poly() {
+  check(
+    r"
+fun foo x =
+  let
+    val a1 = #a x
+    val a2 = #a x
+  in
+    (a1, a2)
+  end
+and bar y = foo {a = y}
+
+val _ = foo
+(**     ^^^ hover: { a : ?a } -> ?a * ?a *)
+val _ = bar
+(**     ^^^ hover: ?a -> ?a * ?a *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_reverse_unify_order() {
+  check(
+    r"
+fun foo x =
+  let
+    val a = (fn r as {a, ...} => (if true then x else r; a)) x
+  in
+    a
+  end
+and bar () = foo {a = true}
+
+val _ = foo
+(**     ^^^ hover: { a : bool } -> bool *)
+",
+  );
+}
+
+#[test]
+fn let_val_selector_still_expansive_poly() {
+  check(
+    r"
+fun foo () =
+  let val a = #a {a = (fn y => y) []}
+(**           ^^^^^^^^^^^^^^^^^^^^^^^ cannot bind expansive polymorphic expression *)
+  in a
+  end
+",
+  );
+}
+
+#[test]
+fn let_val_selector_unresolved_no_expansive_err() {
+  check(
+    r"
+fun foo x =
+  let val a = #a x
+(**           ^^ cannot resolve `...` in record type: `{ a : _, ... }` *)
+  in a
+  end
+",
+  );
+}

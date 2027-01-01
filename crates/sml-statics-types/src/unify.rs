@@ -2,8 +2,8 @@
 
 use crate::sym::{Sym, Syms};
 use crate::ty::{
-  MetaTyVarData, RecordData, Ty, TyData, TyKind, TyVarKind, Tys, UnsolvedMetaTyVarData,
-  UnsolvedMetaTyVarKind,
+  MetaTyVarData, MetaTyVarRank, RecordData, Ty, TyData, TyKind, TyVarKind, Tys,
+  UnsolvedMetaTyVarData, UnsolvedMetaTyVarKind,
 };
 use crate::{equality, notes::Notes, overload};
 use std::collections::BTreeSet;
@@ -146,7 +146,7 @@ fn unify_mv(
     return Ok(());
   }
   // adjust the ranks for meta vars in ty, and also fail if the occurs check fails.
-  match adjust_mv_ranks(tys, mv, &mv_data, ty) {
+  match adjust_mv_ranks(tys, mv, mv_data.rank, ty) {
     Ok(()) => {}
     Err(()) => return Err(Error::Circularity(Circularity { meta_var: mv, ty })),
   }
@@ -228,6 +228,12 @@ fn unify_mv(
       }
       // ty is an unsolved meta var as well. it must now be a unresolved record meta var.
       TyData::UnsolvedMetaVar(ty_unsolved) => {
+        for &row_ty in want.rows.values() {
+          match adjust_mv_ranks(tys, ty, ty_unsolved.rank, row_ty) {
+            Ok(()) => {}
+            Err(()) => return Err(Error::Circularity(Circularity { meta_var: ty, ty: mv })),
+          }
+        }
         match ty_unsolved.kind {
           UnsolvedMetaTyVarKind::Kind(kind) => match kind {
             // ty is a regular meta var, allowing all types.
@@ -269,15 +275,10 @@ fn unify_mv(
   Ok(())
 }
 
-/// adjust the ranks of all unsolved meta vars in `ty` to be no higher than the rank of the meta var
-/// with the given unsolved data, which is about to be solved to `ty`. also check this meta var does
-/// not appear in `ty` (the "occurs check").
-fn adjust_mv_ranks(
-  tys: &mut Tys,
-  mv: Ty,
-  mv_data: &UnsolvedMetaTyVarData,
-  ty: Ty,
-) -> Result<(), ()> {
+/// adjust the ranks of all unsolved meta vars in `ty` to be no higher than `mv_rank`, the rank of
+/// `mv` (which is about to be solved to or constrained to contain `ty`). also check `mv` does not
+/// appear in `ty` (the "occurs check").
+fn adjust_mv_ranks(tys: &mut Tys, mv: Ty, mv_rank: MetaTyVarRank, ty: Ty) -> Result<(), ()> {
   let (ty, data) = tys.canonicalize(ty);
   match data {
     // the interesting case
@@ -285,8 +286,13 @@ fn adjust_mv_ranks(
       if mv == ty {
         return Err(());
       }
-      if mv_data.rank < ty_mv_unsolved.rank {
-        tys.unsolved_meta_var(ty).rank = mv_data.rank;
+      if mv_rank < ty_mv_unsolved.rank {
+        tys.unsolved_meta_var(ty).rank = mv_rank;
+      }
+      if let UnsolvedMetaTyVarKind::UnresolvedRecord(ur) = ty_mv_unsolved.kind {
+        for (_, row_ty) in ur.rows {
+          adjust_mv_ranks(tys, mv, mv_rank, row_ty)?;
+        }
       }
       Ok(())
     }
@@ -295,19 +301,19 @@ fn adjust_mv_ranks(
     // recursive cases
     TyData::Record(rows) => {
       for (_, ty) in rows {
-        adjust_mv_ranks(tys, mv, mv_data, ty)?;
+        adjust_mv_ranks(tys, mv, mv_rank, ty)?;
       }
       Ok(())
     }
     TyData::Con(data) => {
       for ty in data.args {
-        adjust_mv_ranks(tys, mv, mv_data, ty)?;
+        adjust_mv_ranks(tys, mv, mv_rank, ty)?;
       }
       Ok(())
     }
     TyData::Fn(data) => {
-      adjust_mv_ranks(tys, mv, mv_data, data.param)?;
-      adjust_mv_ranks(tys, mv, mv_data, data.res)?;
+      adjust_mv_ranks(tys, mv, mv_rank, data.param)?;
+      adjust_mv_ranks(tys, mv, mv_rank, data.res)?;
       Ok(())
     }
   }

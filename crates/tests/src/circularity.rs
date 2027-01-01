@@ -21,3 +21,23 @@ fun f x = x x
 ",
   );
 }
+
+#[test]
+fn rest_pat_self_1() {
+  check(
+    r"
+fun f (x as {a, ...}) = [a, x]
+(**                     ^^^^^^ circular type: `_` occurs in `{ a : _, ... }` *)
+",
+  );
+}
+
+#[test]
+fn rest_pat_self_2() {
+  check(
+    r"
+fun f (x as {a, ...}) = [x, a]
+(**                     ^^^^^^ circular type: `_` occurs in `{ a : _, ... }` *)
+",
+  );
+}

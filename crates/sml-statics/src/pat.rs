@@ -251,7 +251,7 @@ fn get_(
     }
     // Successor ML extension
     sml_hir::Pat::Vector(pats) => {
-      let ty = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+      let ty = st.syms_tys.tys.meta_var(cfg.gz, TyVarKind::Regular);
       if let Some(notes) = &mut st.syms_tys.notes {
         notes.introduce(ty, pat_idx.into());
       }
