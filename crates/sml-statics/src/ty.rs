@@ -55,11 +55,18 @@ pub(crate) fn get(
     // @def(46)
     sml_hir::Ty::Con(arguments, path) => {
       let ty_info = get_ty_info(&cx.env, path);
+      let mut already_disallowed_ty = false;
       for e in ty_info.disallow {
+        if matches!(e.item(), Item::Ty) {
+          already_disallowed_ty = true;
+        }
         st.err(ty, e.into());
       }
       match ty_info.val {
         Ok(ty_info) => {
+          if !already_disallowed_ty {
+            st.check_disallowed_ty(ty.into(), ty_info.ty_scheme.ty);
+          }
           let want_len = ty_info.ty_scheme.bound_vars.len();
           if want_len == arguments.len() {
             ty_scheme = Some(ty_info.ty_scheme.clone());

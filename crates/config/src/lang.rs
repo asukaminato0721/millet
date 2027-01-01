@@ -16,6 +16,8 @@ pub struct Language {
   pub val: FxHashSet<sml_path::Path>,
   /// Disallowed structure paths.
   pub structure: FxHashSet<sml_path::Path>,
+  /// Disallowed type paths.
+  pub type_: FxHashSet<sml_path::Path>,
   /// Configuration for Successor ML features.
   pub successor_ml: file::SuccessorMl,
   /// Configuration for Lunar ML features.

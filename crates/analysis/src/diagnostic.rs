@@ -1,5 +1,6 @@
 //! Helpers for working with diagnostics.
 
+use fast_hash::FxHashSet;
 use sml_syntax::ast::AstNode as _;
 
 /// A diagnostic in a file.
@@ -111,8 +112,14 @@ where
     .collect();
   let has_any_error = ret.iter().any(|x| matches!(x.severity, diagnostic::Severity::Error));
   if !ignore_after_syntax || !has_any_error {
+    let mut seen_disallowed = FxHashSet::<(text_size_util::TextRange, String)>::default();
     ret.extend(file.statics_errors.iter().filter_map(|err| {
-      let range = f(&file.syntax.pos_db, idx_to_range(file, err.idx()))?;
+      let text_range = idx_to_range(file, err.idx());
+      let range = f(&file.syntax.pos_db, text_range)?;
+      let message = err.display(syms_tys, options.lines).to_string();
+      if err.is_disallowed() && !seen_disallowed.insert((text_range, message.clone())) {
+        return None;
+      }
       let more_info = err
         .events()
         .iter()
@@ -123,13 +130,7 @@ where
           Some(MoreInfo { range, message })
         })
         .collect::<Option<Vec<_>>>()?;
-      Some(Diagnostic {
-        range,
-        message: err.display(syms_tys, options.lines).to_string(),
-        code: err.code(),
-        severity: err.severity(),
-        more_info,
-      })
+      Some(Diagnostic { range, message, code: err.code(), severity: err.severity(), more_info })
     }));
     if let config::init::FormatEngine::Naive = options.format
       && let Err(sml_naive_fmt::Error::Comments(ranges)) =

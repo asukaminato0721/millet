@@ -1,5 +1,6 @@
 //! Overloaded types.
 
+use crate::sym::Sym;
 use std::fmt;
 
 /// A basic overload.
@@ -108,6 +109,22 @@ pub enum Overload {
 }
 
 impl Overload {
+  /// Returns the default symbol for this overload when unresolved.
+  #[must_use]
+  pub fn default_sym(self) -> Sym {
+    match self {
+      Overload::Basic(b) => match b {
+        Basic::Int => Sym::INT,
+        Basic::Real => Sym::REAL,
+        Basic::Word => Sym::WORD,
+        Basic::String => Sym::STRING,
+        Basic::Char => Sym::CHAR,
+      },
+      // all composite overloads contain, and default to, int.
+      Overload::Composite(_) => Sym::INT,
+    }
+  }
+
   pub(crate) fn as_basics(&self) -> &[Basic] {
     match self {
       Overload::Basic(b) => std::slice::from_ref(b),

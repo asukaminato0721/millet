@@ -237,6 +237,8 @@ pub struct Syms {
   inner: Vec<SymInfo>,
   exns: Vec<ExnInfo>,
   overloads: Overloads,
+  disallowed: FxHashMap<Sym, str_util::Name>,
+  disallowed_unit: Option<str_util::Name>,
 }
 
 impl Syms {
@@ -314,6 +316,34 @@ impl Syms {
   /// Returns the mutable overloads.
   pub fn overloads_mut(&mut self) -> &mut Overloads {
     &mut self.overloads
+  }
+
+  /// Marks `sym` as disallowed with the given display name.
+  pub fn disallow_sym(&mut self, sym: Sym, name: str_util::Name) {
+    self.disallowed.entry(sym).or_insert(name);
+  }
+
+  /// Marks `unit` (`{}`) as disallowed with the given display name.
+  pub fn disallow_unit(&mut self, name: str_util::Name) {
+    self.disallowed_unit.get_or_insert(name);
+  }
+
+  /// Returns whether any types are disallowed.
+  #[must_use]
+  pub fn has_disallowed(&self) -> bool {
+    !self.disallowed.is_empty() || self.disallowed_unit.is_some()
+  }
+
+  /// Returns the disallowed name for `sym`, if it is disallowed.
+  #[must_use]
+  pub fn disallowed_sym(&self, sym: Sym) -> Option<&str_util::Name> {
+    self.disallowed.get(&sym)
+  }
+
+  /// Returns the disallowed name for `unit`, if it is disallowed.
+  #[must_use]
+  pub fn disallowed_unit(&self) -> Option<&str_util::Name> {
+    self.disallowed_unit.as_ref()
   }
 }
 

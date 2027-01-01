@@ -87,6 +87,9 @@ pub struct Language {
   /// Configuration for structures.
   #[serde(default)]
   pub structure: FxHashMap<SmolStr, bool>,
+  /// Configuration for types.
+  #[serde(default, rename = "type")]
+  pub type_: FxHashMap<SmolStr, bool>,
   /// Configuration for Successor ML features.
   #[serde(default)]
   pub successor_ml: SuccessorMl,

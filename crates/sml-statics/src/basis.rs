@@ -116,6 +116,36 @@ impl Bs {
       Some(x) => Err(disallow::Error::Already(x.clone())),
     }
   }
+
+  /// Disallow a type, both by name and transitively through values/expressions using that type.
+  ///
+  /// # Errors
+  ///
+  /// If the path couldn't be disallowed.
+  pub fn disallow_ty(
+    &mut self,
+    syms_tys: &mut sml_statics_types::St,
+    val: &sml_path::Path,
+  ) -> Result<(), disallow::Error> {
+    let env = match get_mut_env(&mut self.env, val.prefix()) {
+      Ok(x) => x,
+      Err(n) => return Err(disallow::Error::Undefined(Item::Struct, n.clone())),
+    };
+    let Some(ty_info) = env.ty_env.get_mut(val.last()) else {
+      return Err(disallow::Error::Undefined(Item::Ty, val.last().clone()));
+    };
+    if let Some(x) = &ty_info.disallow {
+      return Err(disallow::Error::Already(x.clone()));
+    }
+    ty_info.disallow = Some(Disallow::Directly);
+    let name = val.last().clone();
+    if let Some(sym) = ty_info.ty_scheme.as_sym(&syms_tys.tys) {
+      syms_tys.syms.disallow_sym(sym, name);
+    } else if ty_info.ty_scheme.bound_vars.is_empty() && ty_info.ty_scheme.ty == Ty::UNIT {
+      syms_tys.syms.disallow_unit(name);
+    }
+    Ok(())
+  }
 }
 
 /// Returns the minimal basis and symbols.

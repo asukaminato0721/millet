@@ -128,6 +128,8 @@ functor = true
 "=" = false
 [language.structure]
 "Ref" = false
+[language.type]
+"ref" = false
 [language.successor-ml]
 or-pat = false
 ```
@@ -377,6 +379,17 @@ No error is currently emitted when disallowing a path that does not exist. To be
 - Default: `true`
 
 Whether the `<path>` is allowed.
+
+See docs for [`language.val.<path>`](#languagevalpath).
+
+#### `language.type.<path>`
+
+- Type: `boolean`
+- Default: `true`
+
+Whether the `<path>` type is allowed.
+
+Disallowing a type disallows both mentioning that type by name and using expressions, patterns, or values whose type involves that type.
 
 See docs for [`language.val.<path>`](#languagevalpath).
 

@@ -6,7 +6,7 @@ use crate::{
 };
 use sml_statics_types::env::Env;
 use sml_statics_types::ty::{TyData, TyScheme, TyVarSrc};
-use sml_statics_types::{generalize, sym::SymsMarker};
+use sml_statics_types::{generalize, item::Item, sym::SymsMarker};
 
 pub(crate) fn get(
   st: &mut St<'_>,
@@ -55,11 +55,18 @@ pub(crate) fn get(
         let lhs = ty_con_paths::join_paths(lhs, &ty_con);
         let rhs = ty_con_paths::join_paths(rhs, &ty_con);
         let ty_info = get_ty_info(&bs.env, &rhs);
+        let mut already_disallowed_ty = false;
         for e in ty_info.disallow {
+          if matches!(e.item(), Item::Ty) {
+            already_disallowed_ty = true;
+          }
           st.err(idx, e.into());
         }
         match ty_info.val {
           Ok(ty_info) => {
+            if !already_disallowed_ty {
+              st.check_disallowed_ty(idx, ty_info.ty_scheme.ty);
+            }
             let ty_scheme = ty_info.ty_scheme.clone();
             get_where_type(st, idx, marker, inner_env, &lhs, ty_scheme, false);
           }

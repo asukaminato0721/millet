@@ -443,6 +443,22 @@ impl TyScheme {
   pub fn zero(ty: Ty) -> Self {
     Self { bound_vars: Vec::new(), ty }
   }
+
+  /// If this type scheme is simply `('a0, ..., 'an) sym` (an identity application of a type
+  /// constructor symbol to this scheme's bound variables), returns `Some(sym)`.
+  #[must_use]
+  pub fn as_sym(&self, tys: &Tys) -> Option<Sym> {
+    let TyData::Con(data) = tys.data(self.ty) else { return None };
+    if data.args.len() != self.bound_vars.len() {
+      return None;
+    }
+    let is_identity = data
+      .args
+      .iter()
+      .enumerate()
+      .all(|(i, &arg)| matches!(tys.data(arg), TyData::BoundVar(bv) if bv.0.to_usize() == i));
+    is_identity.then_some(data.sym)
+  }
 }
 
 /// Data for a bound ty var.

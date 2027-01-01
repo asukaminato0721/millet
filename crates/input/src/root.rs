@@ -178,6 +178,7 @@ impl Config {
     ret.lang.lunar_ml = parsed.language.lunar_ml;
     disallow(errors, config_path, parsed.language.val, &mut ret.lang.val);
     disallow(errors, config_path, parsed.language.structure, &mut ret.lang.structure);
+    disallow(errors, config_path, parsed.language.type_, &mut ret.lang.type_);
     (ret, parsed.workspace.root)
   }
 }

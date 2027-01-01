@@ -85,6 +85,10 @@ impl Analysis {
       // TODO do not ignore failed disallow
       _ = basis.disallow_str(path);
     }
+    for path in &input.lang.type_ {
+      // TODO do not ignore failed disallow
+      _ = basis.disallow_ty(&mut self.syms_tys, path);
+    }
     let groups: paths::PathMap<_> =
       input.groups.iter().map(|(&path, group)| (path, &group.bas_dec)).collect();
     let res = elapsed::log("mlb_statics::get", || {

@@ -7,7 +7,7 @@ use crate::{config::Cfg, exp, pat, pat_match::Pat, st::St, ty, unify::unify};
 use fast_hash::{FxHashMap, FxHashSet};
 use sml_statics_types::env::{Cx, Env};
 use sml_statics_types::info::{IdStatus, TyEnv, TyInfo, ValEnv, ValInfo};
-use sml_statics_types::sym::{Equality, StartedSym, SymValEnv};
+use sml_statics_types::sym::{Equality, StartedSym, Sym, SymValEnv};
 use sml_statics_types::ty::{Generalizable, Ty, TyData, TyScheme, TyVarSrc};
 use sml_statics_types::{equality, generalize, item::Item};
 
@@ -150,11 +150,18 @@ fn get_one(
     // @def(18)
     sml_hir::Dec::DatatypeCopy(name, path) => {
       let ty_info = get_ty_info(&cx.env, path);
+      let mut already_disallowed_ty = false;
       for e in ty_info.disallow {
+        if matches!(e.item(), Item::Ty) {
+          already_disallowed_ty = true;
+        }
         st.err(dec, e.into());
       }
       match ty_info.val {
         Ok(ty_info) => {
+          if !already_disallowed_ty {
+            st.check_disallowed_ty(dec.into(), ty_info.ty_scheme.ty);
+          }
           env.ty_env.insert(name.clone(), ty_info.clone());
           env.val_env.append(&mut ty_info.val_env.clone());
         }
@@ -170,6 +177,7 @@ fn get_one(
         match ex_bind {
           // @def(30)
           sml_hir::ExBind::New(name, param) => {
+            st.check_disallowed_sym(dec.into(), Sym::EXN);
             let mut ty = Ty::EXN;
             let param = param.map(|param| ty::get(st, cx, ars, ty::Mode::Regular, param));
             if let Some(param) = param {
@@ -202,6 +210,7 @@ fn get_one(
             if let Some(d) = &val_info.disallow {
               st.err(dec, ErrorKind::Disallowed(Item::Val, d.clone(), path.last().clone()));
             }
+            st.check_disallowed_ty(dec.into(), val_info.ty_scheme.ty);
             if let IdStatus::Exn(_) = val_info.id_status {
               match ins_no_dupe(&mut val_env, name.clone(), val_info.clone(), Item::Val) {
                 None => {

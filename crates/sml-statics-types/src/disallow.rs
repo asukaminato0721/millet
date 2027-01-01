@@ -8,12 +8,15 @@ use std::fmt;
 pub enum Disallow {
   /// It was directly disallowed by name, not transitively.
   Directly,
+  /// It was transitively disallowed.
+  Transitively,
 }
 
 impl fmt::Display for Disallow {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     match self {
       Disallow::Directly => f.write_str("directly"),
+      Disallow::Transitively => f.write_str("transitively"),
     }
   }
 }

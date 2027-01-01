@@ -85,6 +85,7 @@ fn get_(
         sml_hir::SCon::String(s) => Con::String(s.clone()),
       };
       let t = get_scon(st.syms_tys, cfg.gz, special_con, pat_idx.into());
+      st.check_disallowed_ty(pat_idx.into(), t);
       (Pat::zero(con, pat), t)
     }
     sml_hir::Pat::Con(path, argument) => {
@@ -120,6 +121,7 @@ fn get_(
       if let Some(d) = &val_info.disallow {
         st.err(pat_idx, ErrorKind::Disallowed(Item::Val, d.clone(), path.last().clone()));
       }
+      st.check_disallowed_ty(pat_idx.into(), val_info.ty_scheme.ty);
       if let Mode::Dynamics = st.info.mode {
         assert!(st.pat_id_statuses.insert(pat_idx, val_info.id_status).is_none());
       }
@@ -195,7 +197,11 @@ fn get_(
         // @def(38)
         st.syms_tys.tys.unresolved_record(cfg.gz, rows, pat_idx.into())
       } else {
-        st.syms_tys.tys.record(rows)
+        let ty = st.syms_tys.tys.record(rows);
+        if ty == Ty::UNIT {
+          st.check_disallowed_unit(pat_idx.into());
+        }
+        ty
       };
       // keep order consistent between labels and pats
       let (labels, pats): (BTreeSet<_>, Vec<_>) = label_pats.into_iter().collect();
@@ -261,6 +267,7 @@ fn get_(
         pm_pat
       });
       let pm_args: Vec<_> = iter.collect();
+      st.check_disallowed_sym(pat_idx.into(), Sym::VECTOR);
       let ty = st.syms_tys.tys.con(vec![ty], Sym::VECTOR);
       (Pat::con(Con::Vector(pm_args.len()), pm_args, pat), ty)
     }

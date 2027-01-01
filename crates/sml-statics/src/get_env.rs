@@ -22,6 +22,12 @@ impl From<UndefinedError> for ErrorKind {
 #[derive(Debug)]
 pub(crate) struct DisallowError(Item, Disallow, str_util::Name);
 
+impl DisallowError {
+  pub(crate) fn item(&self) -> Item {
+    self.0
+  }
+}
+
 impl From<DisallowError> for ErrorKind {
   fn from(val: DisallowError) -> ErrorKind {
     ErrorKind::Disallowed(val.0, val.1, val.2)

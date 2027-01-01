@@ -40,7 +40,11 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
       mv
     }
     // @def(1)
-    sml_hir::Exp::SCon(scon) => get_scon(st.syms_tys, Generalizable::Always, scon, exp.into()),
+    sml_hir::Exp::SCon(scon) => {
+      let ty = get_scon(st.syms_tys, Generalizable::Always, scon, exp.into());
+      st.check_disallowed_ty(exp.into(), ty);
+      ty
+    }
     // @def(2)
     sml_hir::Exp::Path(path) => {
       let val_info = get_val_info(&cx.env, path);
@@ -66,7 +70,37 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
             }
           }
           st.info.entries.defs.exp.insert(exp, val_info.defs.clone());
-          instantiate(&mut st.syms_tys.tys, Generalizable::Always, &val_info.ty_scheme)
+          // @sync(fresh_name_prefix)
+          let is_synthetic = path.prefix().is_empty() && path.last().as_str().starts_with('\'');
+          if !is_synthetic {
+            st.check_disallowed_ty(exp.into(), val_info.ty_scheme.ty);
+          }
+          if st.syms_tys.syms.has_disallowed()
+            && val_info
+              .ty_scheme
+              .bound_vars
+              .iter()
+              .any(|data| matches!(data.ty_var_kind(), TyVarKind::Overloaded(_)))
+          {
+            let subst: Vec<_> = val_info
+              .ty_scheme
+              .bound_vars
+              .iter()
+              .map(|data| {
+                let kind = data.ty_var_kind();
+                let mv = st.syms_tys.tys.meta_var(Generalizable::Always, kind);
+                if matches!(kind, TyVarKind::Overloaded(_)) {
+                  st.check_disallowed_ty(exp.into(), mv);
+                }
+                mv
+              })
+              .collect();
+            let mut ret = val_info.ty_scheme.ty;
+            sml_statics_types::util::apply_bv(&mut st.syms_tys.tys, &subst, &mut ret);
+            ret
+          } else {
+            instantiate(&mut st.syms_tys.tys, Generalizable::Always, &val_info.ty_scheme)
+          }
         }
       }
     }
@@ -98,7 +132,11 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
           st.err(exp, ErrorKind::RecordUpdateExtraRows(want, got));
         }
       }
-      st.syms_tys.tys.record(rows)
+      let ty = st.syms_tys.tys.record(rows);
+      if ty == Ty::UNIT {
+        st.check_disallowed_unit(exp.into());
+      }
+      ty
     }
     // @def(4)
     sml_hir::Exp::Let(dec, inner) => {
@@ -135,6 +173,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
     }
     // @def(10)
     sml_hir::Exp::Handle(inner, matcher) => {
+      st.check_disallowed_sym(exp.into(), Sym::EXN);
       if !maybe_effectful(ars, *inner) {
         st.err(exp, ErrorKind::UnreachableHandle);
       }
@@ -148,6 +187,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
     }
     // @def(11)
     sml_hir::Exp::Raise(inner) => {
+      st.check_disallowed_sym(exp.into(), Sym::EXN);
       let got = get(st, cfg, cx, ars, *inner);
       unify(st, inner.unwrap_or(exp).into(), Ty::EXN, got);
       let ret = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
@@ -188,6 +228,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
         let inner_ty = get(st, cfg, cx, ars, inner);
         unify(st, inner.unwrap_or(exp).into(), ty, inner_ty);
       }
+      st.check_disallowed_sym(exp.into(), Sym::VECTOR);
       st.syms_tys.tys.con(vec![ty], Sym::VECTOR)
     }
   };

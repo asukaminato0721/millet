@@ -15,7 +15,7 @@ use crate::{basis::Bs, config::Cfg, dec, st::St, ty};
 use fast_hash::FxHashSet;
 use sml_statics_types::env::{Env, FunEnv, FunSig, Sig, SigEnv, StrEnv, TyNameSet};
 use sml_statics_types::info::{IdStatus, TyEnv, TyInfo, ValInfo};
-use sml_statics_types::sym::{Equality, StartedSym, SymTyInfo, SymValEnv, SymsMarker};
+use sml_statics_types::sym::{Equality, StartedSym, Sym, SymTyInfo, SymValEnv, SymsMarker};
 use sml_statics_types::ty::{BoundTyVarData, Ty, TyData, TyScheme, TyVarSrc, Tys};
 use sml_statics_types::{generalize, item::Item, mode::Mode, overload, util::n_ary_con};
 
@@ -516,11 +516,18 @@ fn get_spec_one(
     // @def(72)
     sml_hir::Spec::DatatypeCopy(name, path) => {
       let ty_info = get_ty_info(&bs.env, path);
+      let mut already_disallowed_ty = false;
       for e in ty_info.disallow {
+        if matches!(e.item(), Item::Ty) {
+          already_disallowed_ty = true;
+        }
         st.err(spec, e.into());
       }
       match ty_info.val {
         Ok(ty_info) => {
+          if !already_disallowed_ty {
+            st.check_disallowed_ty(spec.into(), ty_info.ty_scheme.ty);
+          }
           let ins = ins_no_dupe(&mut ac.ty_env, name.clone(), ty_info.clone(), Item::Ty);
           if let Some(e) = ins {
             st.err(spec, e);
@@ -537,6 +544,7 @@ fn get_spec_one(
     }
     // @def(73), @def(83)
     sml_hir::Spec::Exception(ex_desc) => {
+      st.check_disallowed_sym(spec.into(), Sym::EXN);
       let cx = bs.as_cx();
       // almost the same as the logic in [`dec::get`], save for the check for ty vars.
       let mut ty = Ty::EXN;

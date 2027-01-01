@@ -3,7 +3,7 @@
 use crate::error::ErrorKind;
 use crate::{compatible::eq_ty_fn_no_emit, get_env::get_ty_info_raw, st::St, top_dec::realize};
 use sml_statics_types::env::{Env, Sig};
-use sml_statics_types::{ty::TyScheme, util::n_ary_con};
+use sml_statics_types::{item::Item, ty::TyScheme, util::n_ary_con};
 
 pub(crate) fn env_of_sig(
   st: &mut St<'_>,
@@ -24,11 +24,18 @@ pub(crate) fn env_of_sig(
     let last = path.pop().unwrap();
     let want = ty_scheme.bound_vars.len();
     let ty_info = get_ty_info_raw(env, path, last);
+    let mut already_disallowed_ty = false;
     for e in ty_info.disallow {
+      if matches!(e.item(), Item::Ty) {
+        already_disallowed_ty = true;
+      }
       st.err(idx, e.into());
     }
     match ty_info.val {
       Ok(ty_info) => {
+        if !already_disallowed_ty {
+          st.check_disallowed_ty(idx, ty_info.ty_scheme.ty);
+        }
         let got = ty_info.ty_scheme.bound_vars.len();
         if want == got {
           subst.insert(sym, ty_info.ty_scheme.clone());

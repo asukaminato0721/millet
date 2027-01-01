@@ -5,7 +5,9 @@ use crate::error::{Error, ErrorKind};
 use crate::info::Info;
 use crate::pat_match::{self, Pat};
 use fast_hash::FxHashSet;
-use sml_statics_types::ty::{Ty, TyScheme};
+use sml_statics_types::disallow::Disallow;
+use sml_statics_types::sym::Sym;
+use sml_statics_types::ty::{Ty, TyData, TyScheme, TyVarKind, UnsolvedMetaTyVarKind};
 use sml_statics_types::{def, item::Item, mode::Mode};
 
 /// The mutable state.
@@ -23,6 +25,7 @@ pub(crate) struct St<'a> {
   /// for making fully qualified names.
   cur_prefix: Vec<str_util::Name>,
   shadows: Vec<(sml_hir::Idx, str_util::Name, TyScheme, TyScheme)>,
+  disallowed_ty_checks: Vec<(sml_hir::Idx, Ty)>,
   pub(crate) exp_id_statuses: sml_statics_types::info::IdStatusMap<sml_hir::Exp>,
   pub(crate) pat_id_statuses: sml_statics_types::info::IdStatusMap<sml_hir::Pat>,
 }
@@ -39,6 +42,7 @@ impl<'a> St<'a> {
       used: FxHashSet::default(),
       cur_prefix: Vec::new(),
       shadows: Vec::new(),
+      disallowed_ty_checks: Vec::new(),
       exp_id_statuses: sml_statics_types::info::IdStatusMap::default(),
       pat_id_statuses: sml_statics_types::info::IdStatusMap::default(),
     }
@@ -147,8 +151,39 @@ impl<'a> St<'a> {
     }
   }
 
+  pub(crate) fn check_disallowed_ty(&mut self, idx: sml_hir::Idx, ty: Ty) {
+    if self.info.mode.is_path_order() || !self.syms_tys.syms.has_disallowed() {
+      return;
+    }
+    self.disallowed_ty_checks.push((idx, ty));
+  }
+
+  pub(crate) fn check_disallowed_sym(&mut self, idx: sml_hir::Idx, sym: Sym) {
+    if self.info.mode.is_path_order() {
+      return;
+    }
+    if let Some(name) = self.syms_tys.syms.disallowed_sym(sym).cloned() {
+      self.err(idx, ErrorKind::Disallowed(Item::Ty, Disallow::Transitively, name));
+    }
+  }
+
+  pub(crate) fn check_disallowed_unit(&mut self, idx: sml_hir::Idx) {
+    if self.info.mode.is_path_order() {
+      return;
+    }
+    if let Some(name) = self.syms_tys.syms.disallowed_unit().cloned() {
+      self.err(idx, ErrorKind::Disallowed(Item::Ty, Disallow::Transitively, name));
+    }
+  }
+
   pub(crate) fn finish(&mut self) -> Vec<Error> {
     if !self.info.mode.is_path_order() {
+      for (idx, ty) in std::mem::take(&mut self.disallowed_ty_checks) {
+        let names = disallowed_tys_in(&self.syms_tys.syms, &self.syms_tys.tys, ty);
+        for name in names {
+          self.err(idx, ErrorKind::Disallowed(Item::Ty, Disallow::Transitively, name));
+        }
+      }
       for m in std::mem::take(&mut self.matches) {
         match m.kind {
           MatchKind::Bind(pat) => {
@@ -239,4 +274,67 @@ enum MatchKind {
   Bind(Pat),
   Case(Vec<Pat>),
   Handle(Vec<Pat>),
+}
+
+fn disallowed_tys_in(
+  syms: &sml_statics_types::sym::Syms,
+  tys: &sml_statics_types::ty::Tys,
+  ty: Ty,
+) -> Vec<str_util::Name> {
+  let mut ac = Vec::<str_util::Name>::new();
+  disallowed_tys_in_go(syms, tys, ty, &mut ac);
+  ac
+}
+
+fn push_unique(ac: &mut Vec<str_util::Name>, name: &str_util::Name) {
+  if !ac.contains(name) {
+    ac.push(name.clone());
+  }
+}
+
+fn disallowed_tys_in_go(
+  syms: &sml_statics_types::sym::Syms,
+  tys: &sml_statics_types::ty::Tys,
+  ty: Ty,
+  ac: &mut Vec<str_util::Name>,
+) {
+  match tys.data(ty) {
+    TyData::None | TyData::BoundVar(_) | TyData::FixedVar(_) => {}
+    TyData::UnsolvedMetaVar(umv) => match umv.kind {
+      UnsolvedMetaTyVarKind::Kind(TyVarKind::Overloaded(ov)) => {
+        if let Some(name) = syms.disallowed_sym(ov.default_sym()) {
+          push_unique(ac, name);
+        }
+      }
+      UnsolvedMetaTyVarKind::Kind(TyVarKind::Regular | TyVarKind::Equality) => {}
+      UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => {
+        for &ty in ur.rows.values() {
+          disallowed_tys_in_go(syms, tys, ty, ac);
+        }
+      }
+    },
+    TyData::Record(rows) => {
+      if rows.is_empty() {
+        if let Some(name) = syms.disallowed_unit() {
+          push_unique(ac, name);
+        }
+      } else {
+        for &ty in rows.values() {
+          disallowed_tys_in_go(syms, tys, ty, ac);
+        }
+      }
+    }
+    TyData::Con(data) => {
+      if let Some(name) = syms.disallowed_sym(data.sym) {
+        push_unique(ac, name);
+      }
+      for &arg in &data.args {
+        disallowed_tys_in_go(syms, tys, arg, ac);
+      }
+    }
+    TyData::Fn(data) => {
+      disallowed_tys_in_go(syms, tys, data.param, ac);
+      disallowed_tys_in_go(syms, tys, data.res, ac);
+    }
+  }
 }

@@ -366,4 +366,10 @@ impl Error {
   pub fn events(&self) -> Option<&notes::Events> {
     if let ErrorKind::Unify(_, _, _, events) = &self.kind { Some(events) } else { None }
   }
+
+  /// Returns whether this error is a disallowed item error.
+  #[must_use]
+  pub fn is_disallowed(&self) -> bool {
+    matches!(self.kind, ErrorKind::Disallowed(_, _, _))
+  }
 }
