@@ -1,6 +1,6 @@
 //! Test for getting documentation on hover.
 
-use crate::check::{check, check_with_std_basis, fail};
+use crate::check::{check, check_with_std_basis};
 
 #[test]
 fn val() {
@@ -84,7 +84,7 @@ val e = E
 
 #[test]
 fn exception_copy() {
-  fail(
+  check(
     r"
 (*!
  * Some docs.
@@ -94,6 +94,153 @@ exception E
 
 exception e = E
 (**           ^ hover: Some docs. *)
+",
+  );
+}
+
+#[test]
+fn exception_copy_own_doc() {
+  check(
+    r"
+(*!
+ * Doc for A.
+ *)
+exception A
+
+(*!
+ * Doc for B.
+ *)
+exception B = A
+(**       ^ hover: Doc for B. *)
+
+(*!
+ * Doc for C.
+ *)
+exception C = A
+(**           ^ hover: Doc for A. *)
+
+val _ = B
+(**     ^ hover: Doc for B. *)
+",
+  );
+}
+
+#[test]
+fn datatype_copy() {
+  check(
+    r"
+(*!
+ * Doc for a.
+ *)
+datatype a = A
+
+(*!
+ * Doc for b.
+ *)
+datatype b = datatype a
+(**                   ^ hover: Doc for a. *)
+
+val _ : b = A
+(**     ^ hover: Doc for b. *)
+",
+  );
+}
+
+#[test]
+fn open() {
+  check(
+    r"
+(*!
+ * Doc for S.
+ *)
+structure S = struct end
+
+structure T = struct
+  open S
+(**    ^ hover: Doc for S. *)
+end
+",
+  );
+}
+
+#[test]
+fn where_type() {
+  check(
+    r"
+signature S = sig
+  (*!
+   * Doc for t.
+   *)
+  type t
+end
+
+signature S2 = S where type t = int
+(**                         ^ hover: Doc for t. *)
+",
+  );
+}
+
+#[test]
+fn where_structure() {
+  check(
+    r"
+signature S = sig
+  (*!
+   * Doc for Sub.
+   *)
+  structure Sub : sig type t end
+end
+
+(*!
+ * Doc for T.
+ *)
+structure T = struct type t = int end
+
+(**                    vvv hover: Doc for Sub. *)
+signature S2 = S where Sub = T
+(**                          ^ hover: Doc for T. *)
+",
+  );
+}
+
+#[test]
+fn sharing_type() {
+  check(
+    r"
+signature S = sig
+  (*!
+   * Doc for t.
+   *)
+  type t
+  (*!
+   * Doc for u.
+   *)
+  type u
+(**            v hover: Doc for t. *)
+  sharing type t = u
+(**                ^ hover: Doc for u. *)
+end
+",
+  );
+}
+
+#[test]
+fn sharing_structure() {
+  check(
+    r"
+signature S = sig
+  (*!
+   * Doc for A.
+   *)
+  structure A : sig type t end
+  (*!
+   * Doc for B.
+   *)
+  structure B : sig type t end
+(**       v hover: Doc for A. *)
+  sharing A = B
+(**           ^ hover: Doc for B. *)
+end
 ",
   );
 }

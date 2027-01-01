@@ -7,12 +7,12 @@
 #![allow(missing_docs)]
 
 use la_arena::Arena;
-use sml_path::Path;
 use std::fmt;
 use str_util::Name;
 
 pub use la_arena;
 pub use sml_lab::Lab;
+pub use sml_path::Path;
 pub use sml_scon::SCon;
 
 #[derive(Debug, Default)]
@@ -25,6 +25,7 @@ pub struct Arenas {
   pub dec: DecArena,
   pub pat: PatArena,
   pub ty: TyArena,
+  pub path: PathArena,
 }
 
 macro_rules! mk_idx {
@@ -45,7 +46,10 @@ macro_rules! mk_idx {
   };
 }
 
-mk_idx![StrDec, StrExp, SigExp, Spec, Dec, Exp, Pat, Ty];
+mk_idx![StrDec, StrExp, SigExp, Spec, Dec, Exp, Pat, Ty, Path];
+
+pub type PathIdx = la_arena::Idx<Path>;
+pub type PathArena = Arena<Path>;
 
 pub type OptIdx<T> = Option<la_arena::Idx<T>>;
 pub type Seq<T> = Vec<la_arena::Idx<T>>;
@@ -128,8 +132,8 @@ pub enum SigExp {
 
 #[derive(Debug)]
 pub enum WhereKind {
-  Type(Vec<TyVar>, Path, TyIdx),
-  Structure(Path, Path),
+  Type(Vec<TyVar>, PathIdx, TyIdx),
+  Structure(PathIdx, PathIdx),
 }
 
 pub type SpecSeq = Seq<Spec>;
@@ -144,11 +148,11 @@ pub enum Spec {
   EqTy(TyDesc),
   /// The `TyBinds` are from `withtype`, since it's easier to process in statics than lower.
   Datatype(Vec<DatDesc>, Vec<TyBind>),
-  DatatypeCopy(Name, Path),
+  DatatypeCopy(Name, PathIdx),
   Exception(ExDesc),
   Str(StrDesc),
   Include(SigExpIdx),
-  Sharing(SpecSeq, SharingKind, Vec<Path>),
+  Sharing(SpecSeq, SharingKind, Vec<PathIdx>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -260,12 +264,12 @@ pub enum Dec {
   Ty(Vec<TyBind>),
   /// The `TyBinds` are from `withtype`, since it's easier to process in statics than lower.
   Datatype(Vec<DatBind>, Vec<TyBind>),
-  DatatypeCopy(Name, Path),
+  DatatypeCopy(Name, PathIdx),
   /// The `TyBinds` are from `withtype`, since it's easier to process in statics than lower.
   Abstype(Vec<DatBind>, Vec<TyBind>, DecSeq),
   Exception(Vec<ExBind>),
   Local(DecSeq, DecSeq),
-  Open(Vec<Path>),
+  Open(Vec<PathIdx>),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -316,7 +320,7 @@ pub struct ConBind {
 #[derive(Debug)]
 pub enum ExBind {
   New(Name, Option<TyIdx>),
-  Copy(Name, Path),
+  Copy(Name, PathIdx),
 }
 
 pub type PatIdx = OptIdx<Pat>;

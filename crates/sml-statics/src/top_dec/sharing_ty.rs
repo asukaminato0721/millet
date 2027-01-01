@@ -6,20 +6,27 @@ use sml_statics_types::ty::{TyData, TyScheme};
 use sml_statics_types::{env::Env, equality, sym::SymsMarker};
 
 /// `sharing type` directly uses this, and the `sharing` derived form eventually uses this.
-pub(crate) fn get(
+pub(crate) fn get<'a, I>(
   st: &mut St<'_>,
   idx: sml_hir::Idx,
   marker: SymsMarker,
   inner_env: &mut Env,
-  paths: &[sml_path::Path],
-) {
+  paths: I,
+) where
+  I: IntoIterator<Item = (&'a sml_path::Path, Option<sml_hir::PathIdx>)>,
+{
   let mut ac = None::<SharingTyScheme>;
-  let syms = paths.iter().filter_map(|path| {
+  let syms = paths.into_iter().filter_map(|(path, path_idx)| {
     let ty_info = get_ty_info(inner_env, path);
     for e in ty_info.disallow {
       st.err(idx, e.into());
     }
-    let ty_scheme = &ty_info.val.ok()?.ty_scheme;
+    let ty_info = ty_info.val.ok()?;
+    if let Some(path_idx) = path_idx {
+      let defs = st.info.entries.defs.path.entry(path_idx).or_default();
+      defs.extend(ty_info.defs.iter().copied());
+    }
+    let ty_scheme = &ty_info.ty_scheme;
     let sym = match st.syms_tys.tys.data(ty_scheme.ty) {
       TyData::Con(data) => data.sym,
       _ => {

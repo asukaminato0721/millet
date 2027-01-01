@@ -3,7 +3,7 @@
 //! This is where AST declarations become various other things. They can be lowered into HIR
 //! declarations or other HIR things.
 
-use crate::common::{forbid_opaque_asc, get_name, get_path};
+use crate::common::{forbid_opaque_asc, get_name, get_path, get_path_idx};
 use crate::pat::{self, tuple};
 use crate::util::{Disallowed, ErrorKind, MissingRhs, St};
 use crate::{exp, ty};
@@ -153,8 +153,8 @@ fn get_str_dec_one(st: &mut St<'_>, str_dec: ast::DecOne) -> sml_hir::StrDecIdx 
             let param_name = st.fresh();
             let param_sig = sml_hir::SigExp::Spec(get_spec(st, decs));
             let param_sig = st.sig_exp(param_sig, ptr);
-            let dec =
-              st.dec(sml_hir::Dec::Open(vec![sml_path::Path::one(param_name.clone())]), ptr);
+            let param_path = st.path_no_ptr(sml_path::Path::one(param_name.clone()));
+            let dec = st.dec(sml_hir::Dec::Open(vec![param_path]), ptr);
             let str_dec = st.str_dec(sml_hir::StrDec::Dec(vec![dec]), ptr);
             let body = st.str_exp(sml_hir::StrExp::Let(vec![str_dec], body), ptr);
             (param_name, param_sig, body, sml_hir::Flavor::Sugared)
@@ -274,13 +274,16 @@ fn get_sig_exp(st: &mut St<'_>, sig_exp: Option<ast::SigExp>) -> sml_hir::SigExp
       get_sig_exp(st, sig_exp.sig_exp()),
       sml_hir::WhereKind::Type(
         ty::var_seq(st, sig_exp.ty_var_seq()),
-        get_path(&sig_exp.path()?)?,
+        get_path_idx(st, &sig_exp.path()?)?,
         ty::get(st, sig_exp.ty()),
       ),
     ),
     ast::SigExp::WhereSigExp(sig_exp) => sml_hir::SigExp::Where(
       get_sig_exp(st, sig_exp.sig_exp()),
-      sml_hir::WhereKind::Structure(get_path(&sig_exp.lhs()?)?, get_path(&sig_exp.rhs()?)?),
+      sml_hir::WhereKind::Structure(
+        get_path_idx(st, &sig_exp.lhs()?)?,
+        get_path_idx(st, &sig_exp.rhs()?)?,
+      ),
     ),
   };
   st.sig_exp(ret, ptr)
@@ -310,7 +313,7 @@ where
       } else {
         sml_hir::SharingKind::Derived
       };
-      let paths_eq: Vec<_> = tail.path_eqs().filter_map(|x| get_path(&x.path()?)).collect();
+      let paths_eq: Vec<_> = tail.path_eqs().filter_map(|x| get_path_idx(st, &x.path()?)).collect();
       vec![st.spec(sml_hir::Spec::Sharing(ac, kind, paths_eq), ptr)]
     }));
   }
@@ -393,7 +396,8 @@ fn get_spec_one(st: &mut St<'_>, dec: Option<ast::DecOne>) -> Vec<sml_hir::SpecI
           let ty = ty::get(st, ty.ty());
           let spec_idx = st.spec(ret, ptr);
           let sig_exp = st.sig_exp(sml_hir::SigExp::Spec(vec![spec_idx]), ptr);
-          let where_kind = sml_hir::WhereKind::Type(ty_vars, sml_path::Path::one(name), ty);
+          let path = st.path_no_ptr(sml_path::Path::one(name));
+          let where_kind = sml_hir::WhereKind::Type(ty_vars, path, ty);
           let sig_exp = st.sig_exp(sml_hir::SigExp::Where(sig_exp, where_kind), ptr);
           ret = sml_hir::Spec::Include(sig_exp);
         }
@@ -424,7 +428,7 @@ fn get_spec_one(st: &mut St<'_>, dec: Option<ast::DecOne>) -> Vec<sml_hir::SpecI
         st.err(dec.syntax(), ErrorKind::Disallowed(Disallowed::Dec("`datatype` copy")));
       }
       get_name(dec.name())
-        .zip(dec.path().and_then(|x| get_path(&x)))
+        .zip(dec.path().and_then(|x| get_path_idx(st, &x)))
         .map_or_default(|(name, path)| vec![st.spec(sml_hir::Spec::DatatypeCopy(name, path), ptr)])
     }
     ast::DecOne::ExDec(dec) => {
@@ -715,7 +719,7 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
       if st.is_top_level() && st.file_kind().is_sig_or_fun() {
         st.err(dec.syntax(), ErrorKind::DiscouragedTopDecKindForSigFun);
       }
-      sml_hir::Dec::DatatypeCopy(get_name(dec.name())?, get_path(&dec.path()?)?)
+      sml_hir::Dec::DatatypeCopy(get_name(dec.name())?, get_path_idx(st, &dec.path()?)?)
     }
     ast::DecOne::AbstypeDec(dec) => {
       if st.is_top_level() && st.file_kind().is_sig_or_fun() {
@@ -739,7 +743,7 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
           None => sml_hir::ExBind::New(name, None),
           Some(ast::ExBindInner::OfTy(x)) => sml_hir::ExBind::New(name, Some(ty::get(st, x.ty()))),
           Some(ast::ExBindInner::EqExp(x)) => match x.exp()? {
-            ast::Exp::PathExp(exp) => sml_hir::ExBind::Copy(name, get_path(&exp.path()?)?),
+            ast::Exp::PathExp(exp) => sml_hir::ExBind::Copy(name, get_path_idx(st, &exp.path()?)?),
             exp => {
               st.err(exp.syntax(), ErrorKind::ExceptionCopyRhsNotPath);
               sml_hir::ExBind::New(name, None)
@@ -770,7 +774,7 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
       if st.is_top_level() {
         st.err(dec.syntax(), ErrorKind::TopLevelOpen);
       }
-      let paths: Vec<_> = dec.paths().filter_map(|x| get_path(&x)).collect();
+      let paths: Vec<_> = dec.paths().filter_map(|x| get_path_idx(st, &x)).collect();
       if paths.is_empty() {
         st.err(dec.syntax(), ErrorKind::RequiresOperand);
       }

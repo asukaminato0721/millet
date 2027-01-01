@@ -1,7 +1,7 @@
 //! Common utilities.
 
 use crate::util::{Disallowed, ErrorKind, St};
-use sml_syntax::ast;
+use sml_syntax::ast::{self, AstNode as _, SyntaxNodePtr};
 use std::fmt::Write as _;
 
 /// unfortunately, although we already kind of "parsed" these tokens in lex, that information is not
@@ -100,6 +100,11 @@ pub(crate) fn get_path(p: &ast::Path) -> Option<sml_path::Path> {
       .filter_map(|x| Some(str_util::Name::new(x.name_star_eq()?.token.text())))
       .collect(),
   )
+}
+
+pub(crate) fn get_path_idx(st: &mut St<'_>, p: &ast::Path) -> Option<sml_hir::PathIdx> {
+  let path = get_path(p)?;
+  Some(st.path(path, SyntaxNodePtr::new(p.syntax())))
 }
 
 pub(crate) fn get_lab(st: &mut St<'_>, lab: &ast::Lab) -> sml_hir::Lab {

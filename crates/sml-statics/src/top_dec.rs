@@ -514,22 +514,27 @@ fn get_spec_one(
       }
     }
     // @def(72)
-    sml_hir::Spec::DatatypeCopy(name, path) => {
+    sml_hir::Spec::DatatypeCopy(name, path_idx) => {
+      let path = &ars.path[*path_idx];
       let ty_info = get_ty_info(&bs.env, path);
       for e in ty_info.disallow {
         st.err(spec, e.into());
       }
       match ty_info.val {
         Ok(ty_info) => {
-          let ins = ins_no_dupe(&mut ac.ty_env, name.clone(), ty_info.clone(), Item::Ty);
-          if let Some(e) = ins {
-            st.err(spec, e);
-          }
+          let defs = st.info.entries.defs.path.entry(*path_idx).or_default();
+          defs.extend(ty_info.defs.iter().copied());
+          let mut ty_info = ty_info.clone();
+          ty_info.defs = st.def(spec.into());
           for (name, val_info) in ty_info.val_env.iter() {
             let ins = ins_no_dupe(&mut ac.val_env, name.clone(), val_info.clone(), Item::Val);
             if let Some(e) = ins {
               st.err(spec, e);
             }
+          }
+          let ins = ins_no_dupe(&mut ac.ty_env, name.clone(), ty_info, Item::Ty);
+          if let Some(e) = ins {
+            st.err(spec, e);
           }
         }
         Err(e) => st.err(spec, e.into()),
@@ -557,7 +562,7 @@ fn get_spec_one(
     }
     // @def(74), @def(84)
     sml_hir::Spec::Str(str_desc) => {
-      let mut one_env = Env::default();
+      let mut one_env = Env::new(st.def(spec.into()));
       st.push_prefix(str_desc.name.clone());
       get_sig_exp(st, bs, ars, &mut one_env, str_desc.sig_exp);
       st.pop_prefix();
@@ -577,18 +582,24 @@ fn get_spec_one(
       get_spec(st, bs, ars, &mut inner_env, inner);
       match kind {
         sml_hir::SharingKind::Regular => {
+          let paths = paths.iter().map(|&p| (&ars.path[p], Some(p)));
           sharing_ty::get(st, spec.into(), marker, &mut inner_env, paths);
         }
         sml_hir::SharingKind::Derived => {
           let mut all: Vec<_> = paths
             .iter()
-            .filter_map(|path| {
+            .filter_map(|&path_idx| {
+              let path = &ars.path[path_idx];
               let ty_con_paths = ty_con_paths::get(&inner_env, path);
               for e in ty_con_paths.disallow {
                 st.err(spec, e.into());
               }
               match ty_con_paths.val {
-                Ok(x) => Some((path, x)),
+                Ok(x) => {
+                  let defs = st.info.entries.defs.path.entry(path_idx).or_default();
+                  defs.extend(x.defs.iter().copied());
+                  Some((path, x.ty_cons))
+                }
                 Err(e) => {
                   st.err(spec, e.into());
                   None
@@ -604,7 +615,13 @@ fn get_spec_one(
                 }
                 let path_1 = ty_con_paths::join_paths(struct_1, &ty_con);
                 let path_2 = ty_con_paths::join_paths(struct_2, &ty_con);
-                sharing_ty::get(st, spec.into(), marker, &mut inner_env, &[path_1, path_2]);
+                sharing_ty::get(
+                  st,
+                  spec.into(),
+                  marker,
+                  &mut inner_env,
+                  [(&path_1, None), (&path_2, None)],
+                );
               }
             }
           }

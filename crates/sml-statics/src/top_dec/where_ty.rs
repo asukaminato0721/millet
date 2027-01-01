@@ -18,20 +18,27 @@ pub(crate) fn get(
   kind: &sml_hir::WhereKind,
 ) {
   match kind {
-    sml_hir::WhereKind::Type(ty_vars, path, ty) => {
+    sml_hir::WhereKind::Type(ty_vars, path_idx, ty) => {
       let mut cx = bs.as_cx();
       let fixed = add_fixed_ty_vars(st, idx, &mut cx, TyVarSrc::Ty, ty_vars);
       let ty = ty::get(st, &cx, ars, ty::Mode::TyRhs, *ty);
       let ty_scheme = generalize::get_fixed(&mut st.syms_tys.tys, fixed, ty);
-      get_where_type(st, idx, marker, inner_env, path, ty_scheme, true);
+      let path = &ars.path[*path_idx];
+      get_where_type(st, idx, marker, inner_env, path, Some(*path_idx), ty_scheme, true);
     }
-    sml_hir::WhereKind::Structure(lhs, rhs) => {
+    sml_hir::WhereKind::Structure(lhs_idx, rhs_idx) => {
+      let lhs = &ars.path[*lhs_idx];
+      let rhs = &ars.path[*rhs_idx];
       let lhs_ty_cons = ty_con_paths::get(inner_env, lhs);
       for e in lhs_ty_cons.disallow {
         st.err(idx, e.into());
       }
       let lhs_ty_cons = match lhs_ty_cons.val {
-        Ok(x) => x,
+        Ok(x) => {
+          let defs = st.info.entries.defs.path.entry(*lhs_idx).or_default();
+          defs.extend(x.defs.iter().copied());
+          x.ty_cons
+        }
         Err(e) => {
           st.err(idx, e.into());
           return;
@@ -42,7 +49,11 @@ pub(crate) fn get(
         st.err(idx, e.into());
       }
       let rhs_ty_cons = match rhs_ty_cons.val {
-        Ok(x) => x,
+        Ok(x) => {
+          let defs = st.info.entries.defs.path.entry(*rhs_idx).or_default();
+          defs.extend(x.defs.iter().copied());
+          x.ty_cons
+        }
         Err(e) => {
           st.err(idx, e.into());
           return;
@@ -61,7 +72,7 @@ pub(crate) fn get(
         match ty_info.val {
           Ok(ty_info) => {
             let ty_scheme = ty_info.ty_scheme.clone();
-            get_where_type(st, idx, marker, inner_env, &lhs, ty_scheme, false);
+            get_where_type(st, idx, marker, inner_env, &lhs, None, ty_scheme, false);
           }
           Err(e) => st.err(idx, e.into()),
         }
@@ -72,12 +83,14 @@ pub(crate) fn get(
 
 /// HACK: we allow intentionally ignoring cannot realize ty errors. I'm not exactly sure of the
 /// semantics of `where S = T` but this silences some errors seen in valid NJ-flavored SML.
+#[expect(clippy::too_many_arguments)]
 fn get_where_type(
   st: &mut St<'_>,
   idx: sml_hir::Idx,
   marker: SymsMarker,
   inner_env: &mut Env,
   path: &sml_path::Path,
+  path_idx: Option<sml_hir::PathIdx>,
   ty_scheme: TyScheme,
   emit_cannot_realize: bool,
 ) {
@@ -86,7 +99,13 @@ fn get_where_type(
     st.err(idx, e.into());
   }
   let path_ty_scheme = match ty_info.val {
-    Ok(x) => &x.ty_scheme,
+    Ok(x) => {
+      if let Some(path_idx) = path_idx {
+        let defs = st.info.entries.defs.path.entry(path_idx).or_default();
+        defs.extend(x.defs.iter().copied());
+      }
+      &x.ty_scheme
+    }
     Err(e) => {
       st.err(idx, e.into());
       return;

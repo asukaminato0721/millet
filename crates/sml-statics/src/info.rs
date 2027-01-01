@@ -15,22 +15,22 @@ pub(crate) type DefMap<K> = IdxMap<K, def::Set>;
 pub(crate) struct Defs {
   pub(crate) str_exp: DefMap<sml_hir::StrExp>,
   pub(crate) sig_exp: DefMap<sml_hir::SigExp>,
-  pub(crate) dec: DefMap<sml_hir::Dec>,
   pub(crate) exp: DefMap<sml_hir::Exp>,
   pub(crate) pat: DefMap<sml_hir::Pat>,
   pub(crate) ty: DefMap<sml_hir::Ty>,
+  pub(crate) path: DefMap<sml_hir::Path>,
 }
 
 impl Defs {
   fn get(&self, idx: sml_hir::Idx) -> Option<&def::Set> {
     match idx {
-      sml_hir::Idx::StrDec(_) | sml_hir::Idx::Spec(_) => None,
+      sml_hir::Idx::StrDec(_) | sml_hir::Idx::Spec(_) | sml_hir::Idx::Dec(_) => None,
       sml_hir::Idx::StrExp(idx) => self.str_exp.get(idx),
       sml_hir::Idx::SigExp(idx) => self.sig_exp.get(idx),
-      sml_hir::Idx::Dec(idx) => self.dec.get(idx),
       sml_hir::Idx::Exp(idx) => self.exp.get(idx),
       sml_hir::Idx::Pat(idx) => self.pat.get(idx),
       sml_hir::Idx::Ty(idx) => self.ty.get(idx),
+      sml_hir::Idx::Path(idx) => self.path.get(idx),
     }
   }
 
@@ -38,10 +38,10 @@ impl Defs {
     std::iter::empty::<(sml_hir::Idx, &def::Set)>()
       .chain(self.str_exp.iter().map(|(idx, set)| (idx.into(), set)))
       .chain(self.sig_exp.iter().map(|(idx, set)| (idx.into(), set)))
-      .chain(self.dec.iter().map(|(idx, set)| (idx.into(), set)))
       .chain(self.exp.iter().map(|(idx, set)| (idx.into(), set)))
       .chain(self.pat.iter().map(|(idx, set)| (idx.into(), set)))
       .chain(self.ty.iter().map(|(idx, set)| (idx.into(), set)))
+      .chain(self.path.iter().map(|(idx, set)| (idx.into(), set)))
       .flat_map(|(idx, defs)| defs.iter().map(move |&def| (idx, def)))
       .filter_map(move |(idx, d)| (d == def).then_some(idx))
   }
@@ -91,6 +91,7 @@ pub(crate) struct TyEntries {
   pub(crate) exp: IdxMap<sml_hir::Exp, TyEntry>,
   pub(crate) pat: IdxMap<sml_hir::Pat, TyEntry>,
   pub(crate) ty: IdxMap<sml_hir::Ty, TyEntry>,
+  pub(crate) path: IdxMap<sml_hir::Path, TyEntry>,
 }
 
 impl TyEntries {
@@ -99,6 +100,7 @@ impl TyEntries {
       sml_hir::Idx::Exp(idx) => self.exp.get(idx),
       sml_hir::Idx::Pat(idx) => self.pat.get(idx),
       sml_hir::Idx::Ty(idx) => self.ty.get(idx),
+      sml_hir::Idx::Path(idx) => self.path.get(idx),
       _ => None,
     }
   }

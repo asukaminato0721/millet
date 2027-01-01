@@ -222,3 +222,17 @@ and g x = f x
 ",
   );
 }
+
+#[test]
+fn exception_copy() {
+  check(
+    r"
+exception A
+exception B of int
+exception C = A
+(**           ^ hover: exn *)
+exception D = B
+(**           ^ hover: int -> exn *)
+",
+  );
+}

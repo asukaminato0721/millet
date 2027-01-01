@@ -425,6 +425,16 @@ impl<'a> St<'a> {
     Some(idx)
   }
 
+  pub(crate) fn path(&mut self, val: sml_hir::Path, ptr: SyntaxNodePtr) -> sml_hir::PathIdx {
+    let idx = self.arenas.path.alloc(val);
+    self.ptrs.insert(idx.into(), ptr);
+    idx
+  }
+
+  pub(crate) fn path_no_ptr(&mut self, val: sml_hir::Path) -> sml_hir::PathIdx {
+    self.arenas.path.alloc(val)
+  }
+
   pub(crate) fn push_fun_name(&mut self, name: str_util::Name) {
     self.fun_names.push(name);
   }

@@ -2,6 +2,7 @@
 
 use crate::error::ErrorKind;
 use crate::get_env::{get_env, get_env_raw, get_ty_info, get_val_info};
+use crate::info::TyEntry;
 use crate::util::{check_name, ins_check_name, ins_no_dupe};
 use crate::{config::Cfg, exp, pat, pat_match::Pat, st::St, ty, unify::unify};
 use fast_hash::{FxHashMap, FxHashSet};
@@ -9,7 +10,7 @@ use sml_statics_types::env::{Cx, Env};
 use sml_statics_types::info::{IdStatus, TyEnv, TyInfo, ValEnv, ValInfo};
 use sml_statics_types::sym::{Equality, StartedSym, SymValEnv};
 use sml_statics_types::ty::{Generalizable, Ty, TyData, TyScheme, TyVarSrc};
-use sml_statics_types::{equality, generalize, item::Item};
+use sml_statics_types::{def, equality, generalize, item::Item};
 
 pub(crate) fn get(
   st: &mut St<'_>,
@@ -148,15 +149,20 @@ fn get_one(
       env.val_env.append(&mut big_val_env);
     }
     // @def(18)
-    sml_hir::Dec::DatatypeCopy(name, path) => {
+    sml_hir::Dec::DatatypeCopy(name, path_idx) => {
+      let path = &ars.path[*path_idx];
       let ty_info = get_ty_info(&cx.env, path);
       for e in ty_info.disallow {
         st.err(dec, e.into());
       }
       match ty_info.val {
         Ok(ty_info) => {
-          env.ty_env.insert(name.clone(), ty_info.clone());
+          let defs = st.info.entries.defs.path.entry(*path_idx).or_default();
+          defs.extend(ty_info.defs.iter().copied());
+          let mut ty_info = ty_info.clone();
+          ty_info.defs = st.def(dec.into());
           env.val_env.append(&mut ty_info.val_env.clone());
+          env.ty_env.insert(name.clone(), ty_info);
         }
         Err(e) => st.err(dec, e.into()),
       }
@@ -179,7 +185,7 @@ fn get_one(
             let vi = ValInfo {
               ty_scheme: TyScheme::zero(ty),
               id_status: IdStatus::Exn(exn),
-              defs: st.def(dec.into()).into_iter().collect(),
+              defs: st.def(dec.into()),
               disallow: None,
             };
             if let Some(e) = ins_check_name(&mut val_env, name.clone(), vi, Item::Val) {
@@ -187,7 +193,8 @@ fn get_one(
             }
           }
           // @def(31)
-          sml_hir::ExBind::Copy(name, path) => {
+          sml_hir::ExBind::Copy(name, path_idx) => {
+            let path = &ars.path[*path_idx];
             let val_info = get_val_info(&cx.env, path);
             for e in val_info.disallow {
               st.err(dec, e.into());
@@ -196,19 +203,29 @@ fn get_one(
               Ok(x) => x,
               Err(e) => {
                 st.err(dec, e.into());
-                return;
+                continue;
               }
             };
             if let Some(d) = &val_info.disallow {
               st.err(dec, ErrorKind::Disallowed(Item::Val, d.clone(), path.last().clone()));
             }
+            for &def in &val_info.defs {
+              if let def::Def::Path(_, idx) = def {
+                st.mark_used(idx);
+              }
+            }
+            let defs = st.info.entries.defs.path.entry(*path_idx).or_default();
+            defs.extend(val_info.defs.iter().copied());
             if let IdStatus::Exn(_) = val_info.id_status {
-              match ins_no_dupe(&mut val_env, name.clone(), val_info.clone(), Item::Val) {
-                None => {
-                  let dec_defs = st.info.entries.defs.dec.entry(dec).or_default();
-                  dec_defs.extend(val_info.defs.iter());
-                }
-                Some(e) => st.err(dec, e),
+              st.info.entries.tys.path.insert(*path_idx, TyEntry::new(val_info.ty_scheme.ty, None));
+              let vi = ValInfo {
+                ty_scheme: val_info.ty_scheme.clone(),
+                id_status: val_info.id_status,
+                defs: st.def(dec.into()),
+                disallow: None,
+              };
+              if let Some(e) = ins_check_name(&mut val_env, name.clone(), vi, Item::Val) {
+                st.err(dec, e);
               }
             } else {
               st.err(dec, ErrorKind::ExnCopyNotExnIdStatus(path.clone(), val_info.id_status));
@@ -228,13 +245,18 @@ fn get_one(
     }
     // @def(22)
     sml_hir::Dec::Open(paths) => {
-      for path in paths {
+      for &path_idx in paths {
+        let path = &ars.path[path_idx];
         let got_env = get_env(&cx.env, path.all_names());
         for e in got_env.disallow {
           st.err(dec, e.into());
         }
         match got_env.val {
-          Ok(got_env) => env.append(&mut got_env.clone()),
+          Ok(got_env) => {
+            let defs = st.info.entries.defs.path.entry(path_idx).or_default();
+            defs.extend(got_env.defs.iter().copied());
+            env.append(&mut got_env.clone());
+          }
           Err(e) => st.err(dec, e.into()),
         }
       }

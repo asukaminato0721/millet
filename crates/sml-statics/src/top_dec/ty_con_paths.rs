@@ -2,14 +2,19 @@
 
 use crate::get_env::{GetEnvResult, get_env};
 use fast_hash::FxHashSet;
-use sml_statics_types::env::Env;
+use sml_statics_types::{def, env::Env};
 
-pub(crate) fn get(env: &Env, path: &sml_path::Path) -> GetEnvResult<FxHashSet<sml_path::Path>> {
+pub(crate) struct TyConPaths<'e> {
+  pub(crate) defs: &'e def::Set,
+  pub(crate) ty_cons: FxHashSet<sml_path::Path>,
+}
+
+pub(crate) fn get<'e>(env: &'e Env, path: &sml_path::Path) -> GetEnvResult<TyConPaths<'e>> {
   let got_env = get_env(env, path.all_names());
   let val = got_env.val.map(|env| {
     let mut ty_cons = FxHashSet::<sml_path::Path>::default();
     go(&mut Vec::new(), &mut ty_cons, env);
-    ty_cons
+    TyConPaths { defs: &env.defs, ty_cons }
   });
   GetEnvResult { val, disallow: got_env.disallow }
 }
