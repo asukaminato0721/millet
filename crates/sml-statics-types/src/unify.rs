@@ -2,8 +2,8 @@
 
 use crate::sym::{Sym, Syms};
 use crate::ty::{
-  MetaTyVarData, RecordData, Ty, TyData, TyKind, TyVarKind, Tys, UnsolvedMetaTyVarData,
-  UnsolvedMetaTyVarKind,
+  MetaTyVarData, MetaTyVarRank, RecordData, RecordSpineData, Ty, TyData, TyKind, TyVarKind, Tys,
+  UnsolvedMetaTyVarData, UnsolvedMetaTyVarKind,
 };
 use crate::{equality, notes::Notes, overload};
 use std::collections::BTreeSet;
@@ -133,8 +133,8 @@ fn unify_mv(
   // make sure we're trying to solve the right ty.
   let ty = {
     let mut tmp = ty;
-    while let TyKind::MetaVar = ty.kind {
-      match &tys.meta_var_data[ty.idx.to_usize()] {
+    while let TyKind::MetaVar = tmp.kind {
+      match &tys.meta_var_data[tmp.idx.to_usize()] {
         MetaTyVarData::Solved(new_ty) => tmp = *new_ty,
         MetaTyVarData::Unsolved(_) => break,
       }
@@ -216,48 +216,106 @@ fn unify_mv(
       TyData::BoundVar(_) | TyData::FixedVar(_) | TyData::Con(_) | TyData::Fn(_) => {
         return Err(Incompatible::UnresolvedRecordHeadMismatch(want.rows, ty).into());
       }
-      // ty is a record. it should have every label in the currently resolved rows, and the
-      // corresponding types for those rows should unify.
-      TyData::Record(mut got_rows) => {
-        for (lab, want) in want.rows {
-          match got_rows.remove(&lab) {
-            None => return Err(Incompatible::UnresolvedRecordMissingRow(lab).into()),
-            Some(got) => unify(notes, tys, syms, want, got)?,
+      // ty is a record. it should have every label in the spine so far, and the corresponding
+      // types for the known rows should unify.
+      TyData::Record(got_rows) => {
+        let missing_lab = match tys.spine_data(want.spine) {
+          RecordSpineData::Open { labels, .. } => {
+            labels.iter().find(|&lab| !got_rows.contains_key(lab)).cloned()
+          }
+          RecordSpineData::Closed { .. } | RecordSpineData::Link(_) => {
+            unreachable!("unsolved UnresolvedRecord should have an open spine")
+          }
+        };
+        if let Some(lab) = missing_lab {
+          return Err(Incompatible::UnresolvedRecordMissingRow(lab).into());
+        }
+        if want.equality {
+          match equality::get_ty(syms, tys, ty) {
+            Ok(()) => {}
+            Err(e) => return Err(Incompatible::NotEqTy(ty, e).into()),
           }
         }
+        for (lab, want_ty) in want.rows {
+          let got_ty = *got_rows.get(&lab).expect("checked spine labels are subset of got_rows");
+          unify(notes, tys, syms, want_ty, got_ty)?;
+        }
+        if matches!(tys.meta_var_data[mv.idx.to_usize()], MetaTyVarData::Solved(_)) {
+          return unify(notes, tys, syms, mv, ty);
+        }
+        if let Some(notes) = notes {
+          notes.solve(mv, ty);
+        }
+        tys.meta_var_data[mv.idx.to_usize()] = MetaTyVarData::Solved(ty);
+        let closed_labels: BTreeSet<_> = got_rows.into_keys().collect();
+        tys.close_spine(want.spine, &closed_labels, mv);
+        return Ok(());
       }
       // ty is an unsolved meta var as well. it must now be a unresolved record meta var.
       TyData::UnsolvedMetaVar(ty_unsolved) => {
+        for &row_ty in want.rows.values() {
+          if occurs(tys, ty, row_ty) {
+            return Err(Error::Circularity(Circularity { meta_var: ty, ty: mv }));
+          }
+        }
         match ty_unsolved.kind {
           UnsolvedMetaTyVarKind::Kind(kind) => match kind {
             // ty is a regular meta var, allowing all types.
             TyVarKind::Regular => {}
             // ty is an equality meta var. the types in the rows so far must be all equality types
-            // as well. mv contains those rows.
-            TyVarKind::Equality => match equality::get_ty(syms, tys, mv) {
-              Ok(()) => {}
-              Err(e) => return Err(Incompatible::NotEqTy(mv, e).into()),
-            },
+            // as well.
+            TyVarKind::Equality => {
+              if let Err(e) = equality::get_record(syms, tys, &want.rows) {
+                return Err(Incompatible::NotEqTy(mv, e).into());
+              }
+              want.equality = true;
+            }
             // ty is an overloaded meta var. no overload is a record type.
             TyVarKind::Overloaded(ov) => {
               return Err(Incompatible::OverloadRecord(ov, want.rows).into());
             }
           },
-          // ty is an unresolved record meta var as well. merge the rows, and for those rows that
-          // appeared in both, unify the types.
+          // ty is an unresolved record meta var as well. merge the rows and spines, and for those
+          // rows that appeared in both, unify the types.
           UnsolvedMetaTyVarKind::UnresolvedRecord(got) => {
-            for (lab, got) in got.rows {
-              if let Some(&want) = want.rows.get(&lab) {
-                unify(notes, tys, syms, want, got)?;
-              }
-              want.rows.insert(lab, got);
+            if want.equality
+              && !got.equality
+              && let Err(e) = equality::get_record(syms, tys, &got.rows)
+            {
+              return Err(Incompatible::NotEqTy(ty, e).into());
             }
+            if got.equality
+              && !want.equality
+              && let Err(e) = equality::get_record(syms, tys, &want.rows)
+            {
+              return Err(Incompatible::NotEqTy(mv, e).into());
+            }
+            want.equality |= got.equality;
+            for (lab, got_ty) in got.rows {
+              if let Some(&want_ty) = want.rows.get(&lab) {
+                unify(notes, tys, syms, want_ty, got_ty)?;
+              }
+              want.rows.insert(lab, got_ty);
+            }
+            if matches!(tys.meta_var_data[mv.idx.to_usize()], MetaTyVarData::Solved(_))
+              || matches!(tys.meta_var_data[ty.idx.to_usize()], MetaTyVarData::Solved(_))
+            {
+              return unify(notes, tys, syms, mv, ty);
+            }
+            want.spine = tys.union_spines(want.spine, got.spine, want.idx);
+          }
+        }
+        if ty_unsolved.rank < mv_data.rank {
+          for &row_ty in want.rows.values() {
+            lower_mv_ranks(tys, ty_unsolved.rank, row_ty);
           }
         }
         if let Some(notes) = notes {
           notes.record(ty, want.clone());
         }
+        let spine = want.spine;
         tys.unsolved_meta_var(ty).kind = UnsolvedMetaTyVarKind::UnresolvedRecord(want);
+        tys.spine_register_mv(spine, ty);
       }
     },
   }
@@ -288,6 +346,11 @@ fn adjust_mv_ranks(
       if mv_data.rank < ty_mv_unsolved.rank {
         tys.unsolved_meta_var(ty).rank = mv_data.rank;
       }
+      if let UnsolvedMetaTyVarKind::UnresolvedRecord(ur) = ty_mv_unsolved.kind {
+        for (_, row_ty) in ur.rows {
+          adjust_mv_ranks(tys, mv, mv_data, row_ty)?;
+        }
+      }
       Ok(())
     }
     // no-op base cases
@@ -309,6 +372,56 @@ fn adjust_mv_ranks(
       adjust_mv_ranks(tys, mv, mv_data, data.param)?;
       adjust_mv_ranks(tys, mv, mv_data, data.res)?;
       Ok(())
+    }
+  }
+}
+
+fn occurs(tys: &Tys, mv: Ty, ty: Ty) -> bool {
+  let (ty, data) = tys.canonicalize(ty);
+  match data {
+    TyData::UnsolvedMetaVar(umv) => {
+      if mv == ty {
+        return true;
+      }
+      if let UnsolvedMetaTyVarKind::UnresolvedRecord(ur) = umv.kind {
+        return ur.rows.values().any(|&row_ty| occurs(tys, mv, row_ty));
+      }
+      false
+    }
+    TyData::None | TyData::BoundVar(_) | TyData::FixedVar(_) => false,
+    TyData::Record(rows) => rows.values().any(|&row_ty| occurs(tys, mv, row_ty)),
+    TyData::Con(data) => data.args.into_iter().any(|arg| occurs(tys, mv, arg)),
+    TyData::Fn(data) => occurs(tys, mv, data.param) || occurs(tys, mv, data.res),
+  }
+}
+
+fn lower_mv_ranks(tys: &mut Tys, max_rank: MetaTyVarRank, ty: Ty) {
+  let (ty, data) = tys.canonicalize(ty);
+  match data {
+    TyData::UnsolvedMetaVar(umv) => {
+      if max_rank < umv.rank {
+        tys.unsolved_meta_var(ty).rank = max_rank;
+      }
+      if let UnsolvedMetaTyVarKind::UnresolvedRecord(ur) = umv.kind {
+        for (_, row_ty) in ur.rows {
+          lower_mv_ranks(tys, max_rank, row_ty);
+        }
+      }
+    }
+    TyData::None | TyData::BoundVar(_) | TyData::FixedVar(_) => {}
+    TyData::Record(rows) => {
+      for (_, row_ty) in rows {
+        lower_mv_ranks(tys, max_rank, row_ty);
+      }
+    }
+    TyData::Con(data) => {
+      for arg in data.args {
+        lower_mv_ranks(tys, max_rank, arg);
+      }
+    }
+    TyData::Fn(data) => {
+      lower_mv_ranks(tys, max_rank, data.param);
+      lower_mv_ranks(tys, max_rank, data.res);
     }
   }
 }

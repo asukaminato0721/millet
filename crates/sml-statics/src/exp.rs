@@ -10,7 +10,9 @@ use crate::{config::Cfg, pat_match::Pat};
 use crate::{dec, pat, st::St, ty, unify::unify};
 use sml_statics_types::env::{Cx, Env};
 use sml_statics_types::sym::{Sym, SymsMarker};
-use sml_statics_types::ty::{Generalizable, RecordData, Ty, TyData, TyScheme, TyVarKind, Tys};
+use sml_statics_types::ty::{
+  Generalizable, RecordData, Ty, TyData, TyScheme, TyVarKind, Tys, UnsolvedMetaTyVarKind,
+};
 use sml_statics_types::util::{get_scon, instantiate};
 use sml_statics_types::{def, info::ValEnv, item::Item, mode::Mode};
 
@@ -401,7 +403,13 @@ fn get_matcher(
 
 fn ty_escape(tys: &Tys, cx: &Cx, m: SymsMarker, ty: Ty) -> Option<Ty> {
   match tys.data(ty) {
-    TyData::None | TyData::BoundVar(_) | TyData::UnsolvedMetaVar(_) => None,
+    TyData::None | TyData::BoundVar(_) => None,
+    TyData::UnsolvedMetaVar(umv) => match umv.kind {
+      UnsolvedMetaTyVarKind::Kind(_) => None,
+      UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => {
+        ur.rows.values().find_map(|&ty| ty_escape(tys, cx, m, ty))
+      }
+    },
     TyData::FixedVar(fv) => (!cx.fixed.contains_key(&fv.ty_var)).then_some(ty),
     TyData::Record(rows) => rows.values().find_map(|&ty| ty_escape(tys, cx, m, ty)),
     TyData::Con(data) => data

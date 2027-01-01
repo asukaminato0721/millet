@@ -1,7 +1,9 @@
 //! Checking whether type schemes are compatible with each other.
 
 use crate::{error::ErrorKind, st::St, unify::unify_no_emit};
-use sml_statics_types::ty::{BoundTyVars, Generalizable, Ty, TyScheme, TyVarKind, TyVarSrc};
+use sml_statics_types::ty::{
+  BoundTyVarData, BoundTyVars, Generalizable, Ty, TyScheme, TyVarKind, TyVarSrc, Tys,
+};
 use sml_statics_types::util::{apply_bv, instantiate};
 
 type Result = std::result::Result<(), ErrorKind>;
@@ -44,15 +46,35 @@ pub(crate) fn eq_ty_scheme(
 }
 
 fn fixed_var_subst(st: &mut sml_statics_types::St, bound_vars: &BoundTyVars) -> Vec<Ty> {
-  bound_vars
-    .iter()
-    .enumerate()
-    .map(|(idx, data)| {
-      let equality = matches!(data.ty_var_kind(), TyVarKind::Equality);
-      let ty_var = sml_hir::UnutterableTyVar::new(equality, idx);
-      st.tys.fixed_var(sml_hir::TyVar::unutterable(ty_var), TyVarSrc::Ty)
-    })
-    .collect()
+  let mut subst = Vec::with_capacity(bound_vars.len());
+  let mut next_idx = 0usize;
+  let mut fresh_fv = |tys: &mut Tys, equality: bool| {
+    let ty_var = sml_hir::UnutterableTyVar::new(equality, next_idx);
+    next_idx += 1;
+    tys.fixed_var(sml_hir::TyVar::unutterable(ty_var), TyVarSrc::Ty)
+  };
+  for data in bound_vars {
+    let ty = match data {
+      BoundTyVarData::Kind(kind) => fresh_fv(&mut st.tys, matches!(kind, TyVarKind::Equality)),
+      BoundTyVarData::Named(tv) => fresh_fv(&mut st.tys, tv.is_equality()),
+      BoundTyVarData::FlexRecord(gfr) => {
+        let mut rows = gfr.rows.clone();
+        for row_ty in rows.values_mut() {
+          apply_bv(&mut st.tys, &subst, row_ty);
+        }
+        if let Some(labels) = st.tys.closed_spine_labels(gfr.spine) {
+          for lab in labels {
+            rows.entry(lab).or_insert_with(|| fresh_fv(&mut st.tys, gfr.equality));
+          }
+          st.tys.record(rows)
+        } else {
+          fresh_fv(&mut st.tys, gfr.equality)
+        }
+      }
+    };
+    subst.push(ty);
+  }
+  subst
 }
 
 /// returns `Ok(())` iff `general` generalizes `specific`.

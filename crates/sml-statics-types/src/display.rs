@@ -2,19 +2,19 @@
 
 use crate::sym::{Sym, Syms};
 use crate::ty::{
-  BoundTyVarData, BoundTyVars, MetaTyVarDisplayData, RecordData, Ty, TyData, TyScheme, TyVarKind,
-  UnsolvedMetaTyVarKind,
+  BoundTyVarData, BoundTyVars, MetaTyVarDisplayData, RecordData, RecordSpineData, Ty, TyData,
+  TyScheme, TyVarKind, UnsolvedMetaTyVarKind,
 };
 use crate::{St, notes, unify::Incompatible};
 use fmt_util::comma_seq;
-use std::fmt;
+use std::fmt::{self, Display as _};
 
 impl Ty {
   /// Returns a value that displays this.
   #[must_use]
   pub fn display(self, st: &St, lines: config::DiagnosticLines) -> impl fmt::Display {
     TyDisplay {
-      cx: TyDisplayCx { bound_vars: None, named: None, st },
+      cx: TyDisplayCx { bound_vars: None, named: None, st, show_generalized: true },
       ty: self,
       prec: TyPrec::Arrow,
       pretty: Pretty::from_diagnostic_lines(lines),
@@ -30,7 +30,7 @@ impl Ty {
     lines: config::DiagnosticLines,
   ) -> impl fmt::Display {
     TyDisplay {
-      cx: TyDisplayCx { bound_vars: None, named: Some(named), st },
+      cx: TyDisplayCx { bound_vars: None, named: Some(named), st, show_generalized: true },
       ty: self,
       prec: TyPrec::Arrow,
       pretty: Pretty::from_diagnostic_lines(lines),
@@ -43,7 +43,12 @@ impl TyScheme {
   #[must_use]
   pub fn display<'a>(&'a self, st: &'a St, lines: config::DiagnosticLines) -> impl fmt::Display {
     TyDisplay {
-      cx: TyDisplayCx { bound_vars: Some(&self.bound_vars), named: None, st },
+      cx: TyDisplayCx {
+        bound_vars: Some(&self.bound_vars),
+        named: None,
+        st,
+        show_generalized: true,
+      },
       ty: self.ty,
       prec: TyPrec::Arrow,
       pretty: Pretty::from_diagnostic_lines(lines),
@@ -97,6 +102,7 @@ struct TyDisplayCx<'a> {
   bound_vars: Option<&'a BoundTyVars>,
   named: Option<notes::NamedTys<'a>>,
   st: &'a St,
+  show_generalized: bool,
 }
 
 struct TyDisplay<'a> {
@@ -131,12 +137,64 @@ impl fmt::Display for TyDisplay<'_> {
             TyVarKind::Overloaded(ov) => ov.fmt(f)?,
           },
           BoundTyVarData::Named(name) => name.fmt(f)?,
+          BoundTyVarData::FlexRecord(gfr) => match self.cx.st.tys.spine_data(gfr.spine) {
+            RecordSpineData::Link(_) => unreachable!("find_spine returned Link"),
+            RecordSpineData::Open { labels, .. } => {
+              let mut rows = gfr.rows.clone();
+              for lab in labels {
+                rows.entry(lab.clone()).or_insert(Ty::NONE);
+              }
+              let pretty = self.pretty.map(Pretty::non_top);
+              RecordMetaVarDisplay { cx: self.cx, rows: &rows, pretty }.fmt(f)?;
+            }
+            RecordSpineData::Closed { labels } => {
+              let num_regular =
+                vars.iter().filter(|d| !matches!(d, BoundTyVarData::FlexRecord(_))).count();
+              let prev_extra: usize = vars[..bv.to_usize()]
+                .iter()
+                .filter_map(|d| match d {
+                  BoundTyVarData::FlexRecord(prev) => match self.cx.st.tys.spine_data(prev.spine) {
+                    RecordSpineData::Closed { labels } => {
+                      Some(labels.len().saturating_sub(prev.rows.len()))
+                    }
+                    RecordSpineData::Open { .. } | RecordSpineData::Link(_) => None,
+                  },
+                  BoundTyVarData::Kind(_) | BoundTyVarData::Named(_) => None,
+                })
+                .sum();
+              let mut next_extra = num_regular + prev_extra;
+              let entries: Vec<_> = labels
+                .iter()
+                .map(|lab| match gfr.rows.get(lab) {
+                  Some(&ty) => (lab, FlexRowVal::Ty(ty)),
+                  None => {
+                    let tv = sml_hir::UnutterableTyVar::new(gfr.equality, next_extra);
+                    next_extra += 1;
+                    (lab, FlexRowVal::Extra(tv))
+                  }
+                })
+                .collect();
+              fmt_closed_flex_record(f, self.cx, &entries, &self.prec, self.pretty)?;
+            }
+          },
         }
       }
       TyData::UnsolvedMetaVar(mv) => match &mv.kind {
         UnsolvedMetaTyVarKind::Kind(kind) => match kind {
-          TyVarKind::Regular => mv.display.display(false).fmt(f)?,
-          TyVarKind::Equality => mv.display.display(true).fmt(f)?,
+          TyVarKind::Regular => {
+            if self.cx.show_generalized {
+              mv.display.display(false).fmt(f)?;
+            } else {
+              f.write_str("_")?;
+            }
+          }
+          TyVarKind::Equality => {
+            if self.cx.show_generalized {
+              mv.display.display(true).fmt(f)?;
+            } else {
+              f.write_str("_")?;
+            }
+          }
           TyVarKind::Overloaded(ov) => ov.fmt(f)?,
         },
         UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => {
@@ -330,6 +388,110 @@ impl fmt::Display for MetaTyVarDisplay {
   }
 }
 
+enum FlexRowVal {
+  Ty(Ty),
+  Extra(sml_hir::UnutterableTyVar),
+}
+
+struct FlexRowValDisplay<'a> {
+  cx: TyDisplayCx<'a>,
+  val: &'a FlexRowVal,
+  prec: TyPrec,
+  pretty: Option<Pretty>,
+}
+
+impl fmt::Display for FlexRowValDisplay<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self.val {
+      FlexRowVal::Ty(ty) => TyDisplay {
+        cx: self.cx,
+        ty: *ty,
+        prec: match self.prec {
+          TyPrec::Arrow => TyPrec::Arrow,
+          TyPrec::Star => TyPrec::Star,
+          TyPrec::App => TyPrec::App,
+        },
+        pretty: self.pretty,
+      }
+      .fmt(f),
+      FlexRowVal::Extra(tv) => tv.fmt(f),
+    }
+  }
+}
+
+struct FlexRowDisplay<'a> {
+  cx: TyDisplayCx<'a>,
+  lab: &'a sml_hir::Lab,
+  val: &'a FlexRowVal,
+  pretty: Option<Pretty>,
+}
+
+impl fmt::Display for FlexRowDisplay<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    self.lab.fmt(f)?;
+    f.write_str(" : ")?;
+    FlexRowValDisplay { cx: self.cx, val: self.val, prec: TyPrec::Arrow, pretty: self.pretty }
+      .fmt(f)
+  }
+}
+
+fn fmt_closed_flex_record(
+  f: &mut fmt::Formatter<'_>,
+  cx: TyDisplayCx<'_>,
+  entries: &[(&sml_hir::Lab, FlexRowVal)],
+  prec: &TyPrec,
+  pretty: Option<Pretty>,
+) -> fmt::Result {
+  if entries.is_empty() {
+    return f.write_str("unit");
+  }
+  let is_tuple = entries.len() > 1
+    && entries.iter().enumerate().all(|(idx, (lab, _))| sml_hir::Lab::tuple(idx) == **lab);
+  if is_tuple {
+    let needs_parens = *prec > TyPrec::Star;
+    if needs_parens {
+      f.write_str("(")?;
+    }
+    let mut iter = entries.iter();
+    let (_, fst) = iter.next().unwrap();
+    let pretty = pretty.map(Pretty::non_top);
+    FlexRowValDisplay { cx, val: fst, prec: TyPrec::App, pretty }.fmt(f)?;
+    for (_, val) in iter {
+      f.write_str(" * ")?;
+      FlexRowValDisplay { cx, val, prec: TyPrec::App, pretty }.fmt(f)?;
+    }
+    if needs_parens {
+      f.write_str(")")?;
+    }
+    return Ok(());
+  }
+  match (entries.len() >= Pretty::RECORD_ROW_COUNT, pretty) {
+    (true, Some(pretty)) => {
+      f.write_str("{")?;
+      let old_indent = pretty.record_indent();
+      let new_indent = old_indent + Pretty::RECORD_ROW_INDENT;
+      write_nl_indent(f, new_indent)?;
+      let pretty = Some(Pretty::Record { indent: new_indent });
+      let mut iter = entries.iter().map(|(lab, val)| FlexRowDisplay { cx, lab, val, pretty });
+      let fst = iter.next().unwrap();
+      fst.fmt(f)?;
+      for row in iter {
+        f.write_str(",")?;
+        write_nl_indent(f, new_indent)?;
+        row.fmt(f)?;
+      }
+      write_nl_indent(f, old_indent)?;
+      f.write_str("}")
+    }
+    (false, _) | (_, None) => {
+      f.write_str("{ ")?;
+      let iter = entries.iter().map(|(lab, val)| FlexRowDisplay { cx, lab, val, pretty: None });
+      comma_seq(f, iter)?;
+      f.write_str(" }")
+    }
+  }
+}
+
 /// Returns a value that displays this unresolved record meta var.
 #[must_use]
 pub fn record_meta_var<'a>(
@@ -338,7 +500,7 @@ pub fn record_meta_var<'a>(
   lines: config::DiagnosticLines,
 ) -> impl fmt::Display {
   RecordMetaVarDisplay {
-    cx: TyDisplayCx { bound_vars: None, named: None, st },
+    cx: TyDisplayCx { bound_vars: None, named: None, st, show_generalized: false },
     rows,
     pretty: Pretty::from_diagnostic_lines(lines),
   }

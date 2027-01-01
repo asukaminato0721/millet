@@ -193,7 +193,9 @@ fn get_(
       });
       let ty = if *allows_other {
         // @def(38)
-        st.syms_tys.tys.unresolved_record(cfg.gz, rows, pat_idx.into())
+        let (ty, spine) = st.syms_tys.tys.unresolved_record(cfg.gz, rows, pat_idx.into());
+        st.insert_unresolved_record(spine);
+        ty
       } else {
         st.syms_tys.tys.record(rows)
       };

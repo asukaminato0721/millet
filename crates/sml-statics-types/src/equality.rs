@@ -74,7 +74,13 @@ pub(crate) fn get_ty(syms: &Syms, tys: &mut Tys, ty: Ty) -> Result {
           }
         },
       },
-      UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => get_record(syms, tys, &ur.rows),
+      UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => {
+        get_record(syms, tys, &ur.rows)?;
+        if let UnsolvedMetaTyVarKind::UnresolvedRecord(ur) = &mut tys.unsolved_meta_var(ty).kind {
+          ur.equality = true;
+        }
+        Ok(())
+      }
     },
     TyData::FixedVar(fv) => {
       if fv.ty_var.is_equality() {
@@ -100,7 +106,7 @@ fn equality_composite(comp: overload::Composite) -> overload::Overload {
   }
 }
 
-fn get_record(syms: &Syms, tys: &mut Tys, rows: &RecordData) -> Result {
+pub(crate) fn get_record(syms: &Syms, tys: &mut Tys, rows: &RecordData) -> Result {
   all(rows.values().map(|&ty| get_ty(syms, tys, ty)))
 }
 

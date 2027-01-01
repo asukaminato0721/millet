@@ -155,9 +155,11 @@ fn get_str_dec_one(
         bs_clone.env.str_env.insert(fun_bind.param_name.clone(), param_sig.env.clone());
         let mut body_env = Env::new(st.def(str_dec.into()));
         let marker = st.syms_tys.syms.mark();
+        let ur_mark = st.unresolved_records_mark();
         st.push_prefix(str_util::Name::new(format!("{}(...)", fun_bind.functor_name)));
         get_str_exp(st, &bs_clone, ars, &mut body_env, fun_bind.body);
         st.pop_prefix();
+        st.check_unresolved_records_since(ur_mark);
         let mut body_ty_names = TyNameSet::default();
         env_syms::get(&st.syms_tys.tys, &body_env, &mut |x| {
           if x.generated_after(marker) {
@@ -476,8 +478,7 @@ fn get_spec_one(
       let fixed = dec::add_fixed_ty_vars(st, spec.into(), &mut cx, TyVarSrc::Val, ty_vars);
       for val_desc in val_descs {
         let ty = ty::get(st, &cx, ars, ty::Mode::Regular, val_desc.ty);
-        let ty_scheme = generalize::get(&mut st.syms_tys.tys, fixed.clone(), ty)
-          .expect("should be no record meta vars because no patterns in specs");
+        let ty_scheme = generalize::get(&mut st.syms_tys.tys, fixed.clone(), ty, false).ty_scheme;
         let vi = ValInfo {
           ty_scheme,
           id_status: IdStatus::Val,

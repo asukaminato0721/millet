@@ -5,7 +5,7 @@ use crate::error::{Error, ErrorKind};
 use crate::info::Info;
 use crate::pat_match::{self, Pat};
 use fast_hash::FxHashSet;
-use sml_statics_types::ty::{Ty, TyScheme};
+use sml_statics_types::ty::{RecordSpine, Ty, TyScheme};
 use sml_statics_types::{def, item::Item, mode::Mode};
 
 /// The mutable state.
@@ -23,6 +23,8 @@ pub(crate) struct St<'a> {
   /// for making fully qualified names.
   cur_prefix: Vec<str_util::Name>,
   shadows: Vec<(sml_hir::Idx, str_util::Name, TyScheme, TyScheme)>,
+  unresolved_records: Vec<RecordSpine>,
+  deferred_overloads: Vec<(Ty, Vec<RecordSpine>)>,
   pub(crate) exp_id_statuses: sml_statics_types::info::IdStatusMap<sml_hir::Exp>,
   pub(crate) pat_id_statuses: sml_statics_types::info::IdStatusMap<sml_hir::Pat>,
 }
@@ -39,6 +41,8 @@ impl<'a> St<'a> {
       used: FxHashSet::default(),
       cur_prefix: Vec::new(),
       shadows: Vec::new(),
+      unresolved_records: Vec::new(),
+      deferred_overloads: Vec::new(),
       exp_id_statuses: sml_statics_types::info::IdStatusMap::default(),
       pat_id_statuses: sml_statics_types::info::IdStatusMap::default(),
     }
@@ -147,8 +151,48 @@ impl<'a> St<'a> {
     }
   }
 
+  pub(crate) fn insert_unresolved_record(&mut self, spine: RecordSpine) {
+    if self.info.mode.is_path_order() {
+      return;
+    }
+    self.unresolved_records.push(spine);
+  }
+
+  pub(crate) fn insert_deferred_overloads(&mut self, overloads: Vec<(Ty, Vec<RecordSpine>)>) {
+    if self.info.mode.is_path_order() {
+      return;
+    }
+    self.deferred_overloads.extend(overloads);
+  }
+
+  pub(crate) fn unresolved_records_mark(&self) -> (usize, usize) {
+    (self.unresolved_records.len(), self.deferred_overloads.len())
+  }
+
+  pub(crate) fn check_unresolved_records_since(&mut self, mark: (usize, usize)) {
+    if self.info.mode.is_path_order() {
+      return;
+    }
+    let spines: Vec<_> = self.unresolved_records.drain(mark.0..).collect();
+    let mut seen = FxHashSet::<RecordSpine>::default();
+    for spine in spines {
+      if let Some((root, idx, rows)) = self.syms_tys.tys.unresolved_record_error(spine)
+        && seen.insert(root)
+      {
+        self.err(idx, ErrorKind::UnresolvedRecordTy(rows));
+      }
+    }
+    let overloads: Vec<_> = self.deferred_overloads.drain(mark.1..).collect();
+    for (mv, spines) in overloads {
+      if spines.iter().all(|&s| self.syms_tys.tys.is_spine_closed(s)) {
+        self.syms_tys.tys.default_overload(mv);
+      }
+    }
+  }
+
   pub(crate) fn finish(&mut self) -> Vec<Error> {
     if !self.info.mode.is_path_order() {
+      self.check_unresolved_records_since((0, 0));
       for m in std::mem::take(&mut self.matches) {
         match m.kind {
           MatchKind::Bind(pat) => {

@@ -295,7 +295,9 @@ struct TyEntryDisplay<'a> {
 impl fmt::Display for TyEntryDisplay<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     writeln!(f, "```sml")?;
-    if let Some(ty_scheme) = &self.ty_entry.ty_scheme {
+    if let Some(ty_scheme) = &self.ty_entry.ty_scheme
+      && ty_scheme.is_polymorphic(&self.st.tys)
+    {
       let ty_scheme = ty_scheme.display(self.st, self.lines);
       writeln!(f, "(* most general *)")?;
       writeln!(f, "{ty_scheme}")?;

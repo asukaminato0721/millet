@@ -116,16 +116,21 @@ fn get_one(
         if !generalized.insert(exp) {
           continue;
         }
-        match generalize::get(&mut st.syms_tys.tys, fixed.clone(), val_info.ty_scheme.ty) {
-          Ok(ts) => val_info.ty_scheme = ts,
-          Err(ur) => st.err(ur.idx, ErrorKind::UnresolvedRecordTy(ur.rows)),
-        }
+        let is_expansive = expansive(&cx, ars, exp);
+        let gz = generalize::get(
+          &mut st.syms_tys.tys,
+          fixed.clone(),
+          val_info.ty_scheme.ty,
+          !is_expansive,
+        );
+        val_info.ty_scheme = gz.ty_scheme;
+        st.insert_deferred_overloads(gz.deferred_overloads);
         let Some(e) = exp else { continue };
         if val_info.ty_scheme.bound_vars.is_empty() {
           continue;
         }
         st.mark_eta_reduce_unable(e);
-        if expansive(&cx, ars, exp) {
+        if is_expansive {
           st.err(e, ErrorKind::BindPolymorphicExpansiveExp);
         }
       }

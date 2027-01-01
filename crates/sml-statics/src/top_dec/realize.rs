@@ -3,7 +3,7 @@
 use fast_hash::FxHashMap;
 use sml_statics_types::env::Env;
 use sml_statics_types::sym::SymValEnv;
-use sml_statics_types::ty::{Ty, TyData, TyScheme, Tys};
+use sml_statics_types::ty::{BoundTyVarData, Ty, TyData, TyScheme, Tys};
 use sml_statics_types::{info::ValEnv, sym::Sym, util::apply_bv};
 
 /// A type realization.
@@ -38,14 +38,25 @@ pub(crate) fn get_env(tys: &mut Tys, subst: &TyRealization, env: &mut Env) {
 
 pub(crate) fn get_val_env(tys: &mut Tys, subst: &TyRealization, val_env: &mut ValEnv) {
   for (_, val_info) in val_env.iter_mut() {
-    get_ty(tys, subst, &mut val_info.ty_scheme.ty);
+    get_ty_scheme(tys, subst, &mut val_info.ty_scheme);
   }
 }
 
 pub(crate) fn get_sym_val_env(tys: &mut Tys, subst: &TyRealization, val_env: &mut SymValEnv) {
   for (_, val_info) in val_env.iter_mut() {
-    get_ty(tys, subst, &mut val_info.ty_scheme.ty);
+    get_ty_scheme(tys, subst, &mut val_info.ty_scheme);
   }
+}
+
+fn get_ty_scheme(tys: &mut Tys, subst: &TyRealization, ty_scheme: &mut TyScheme) {
+  for data in &mut ty_scheme.bound_vars {
+    if let BoundTyVarData::FlexRecord(gfr) = data {
+      for row_ty in gfr.rows.values_mut() {
+        get_ty(tys, subst, row_ty);
+      }
+    }
+  }
+  get_ty(tys, subst, &mut ty_scheme.ty);
 }
 
 fn get_ty(tys: &mut Tys, subst: &TyRealization, ty: &mut Ty) {

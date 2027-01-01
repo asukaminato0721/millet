@@ -53,3 +53,32 @@ fn same_diagnostics_each_time() {
     assert_eq!(show(&mut an), first);
   }
 }
+
+#[test]
+fn same_unresolved_record_diagnostics_each_time() {
+  let code = r"
+type foo = {x: int, y: string}
+fun f foo = #x foo
+fun g (foo: foo) = f foo
+fun bad r = #z r
+";
+  let (inp, _) = input::get(raw::one_file_fs(code));
+  let std_basis = analysis::StdBasis::minimal();
+  let mut an = analysis::Analysis::new(std_basis, analysis::diagnostic::Options::default());
+  let show = |an: &mut analysis::Analysis| {
+    let mut ds: Vec<_> = an
+      .get_many(&inp)
+      .into_values()
+      .flatten()
+      .map(|d| (d.range.start.line, d.range.start.col, d.code.to_string(), d.message))
+      .collect();
+    ds.sort();
+    ds
+  };
+  let first = show(&mut an);
+  assert_eq!(first.len(), 1, "{first:?}");
+  assert_eq!(first[0].2, "5023");
+  for _ in 0..3 {
+    assert_eq!(show(&mut an), first);
+  }
+}

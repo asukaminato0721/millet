@@ -1,6 +1,9 @@
 //! Utilities.
 
-use crate::ty::{BoundTyVar, BoundTyVars, Generalizable, Ty, TyData, TyScheme, TyVarKind, Tys};
+use crate::ty::{
+  BoundTyVar, BoundTyVarData, BoundTyVars, Generalizable, Ty, TyData, TyScheme, TyVarKind, Tys,
+  UnsolvedMetaTyVarKind,
+};
 use crate::{St, overload, sym::Sym};
 
 /// Gets the type from a special constructor aka literal.
@@ -26,8 +29,24 @@ pub fn get_scon(st: &mut St, g: Generalizable, scon: &sml_hir::SCon, idx: sml_hi
 /// Instantiates the type scheme's type with new meta type vars, according to the bound vars of the
 /// type scheme.
 pub fn instantiate(tys: &mut Tys, g: Generalizable, ty_scheme: &TyScheme) -> Ty {
-  let subst: Vec<_> =
-    ty_scheme.bound_vars.iter().map(|data| tys.meta_var(g, data.ty_var_kind())).collect();
+  let mut subst = Vec::with_capacity(ty_scheme.bound_vars.len());
+  for data in &ty_scheme.bound_vars {
+    let ty = match data {
+      BoundTyVarData::Kind(kind) => tys.meta_var(g, *kind),
+      BoundTyVarData::Named(tv) => {
+        let kind = if tv.is_equality() { TyVarKind::Equality } else { TyVarKind::Regular };
+        tys.meta_var(g, kind)
+      }
+      BoundTyVarData::FlexRecord(gfr) => {
+        let mut rows = gfr.rows.clone();
+        for row_ty in rows.values_mut() {
+          apply_bv(tys, &subst, row_ty);
+        }
+        tys.unresolved_record_with_spine(g, gfr.spine, rows, gfr.equality)
+      }
+    };
+    subst.push(ty);
+  }
   let mut ret = ty_scheme.ty;
   apply_bv(tys, &subst, &mut ret);
   ret
@@ -72,7 +91,14 @@ pub fn ty_syms<F: FnMut(Sym)>(tys: &Tys, ty: Ty, f: &mut F) {
       f(data.sym);
     }
     // trivial base cases
-    TyData::None | TyData::BoundVar(_) | TyData::UnsolvedMetaVar(_) | TyData::FixedVar(_) => {}
+    TyData::None | TyData::BoundVar(_) | TyData::FixedVar(_) => {}
+    TyData::UnsolvedMetaVar(umv) => {
+      if let UnsolvedMetaTyVarKind::UnresolvedRecord(ur) = umv.kind {
+        for &row_ty in ur.rows.values() {
+          ty_syms(tys, row_ty, f);
+        }
+      }
+    }
     // recursive cases
     TyData::Record(rows) => {
       for &ty in rows.values() {
