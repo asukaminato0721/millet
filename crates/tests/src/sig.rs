@@ -51,8 +51,8 @@ exception Foo
 structure S: sig
   exception E
 end = struct
-(**   ^^^^^^ incompatible identifier statuses: `E` *)
   val E = Foo
+(**   ^ incompatible identifier statuses: `E` *)
 end
 ",
   );
@@ -96,8 +96,8 @@ fn datatype_missing_ctor() {
 structure S: sig
   datatype d = A | B
 end = struct
-(**   ^^^^^^ missing value required by signature: `B` *)
   datatype d = A
+(** + missing value required by signature: `B` *)
 end
 ",
   );
@@ -110,8 +110,8 @@ fn datatype_extra_ctor() {
 structure S: sig
   datatype d = A
 end = struct
-(**   ^^^^^^ extra value not present in signature: `B` *)
   datatype d = A | B
+(** + extra value not present in signature: `B` *)
 end
 ",
   );
@@ -586,7 +586,7 @@ end
 
 structure Str :> SIG where type ('a, 'b) t = ('b, 'a) either =
     struct type ('a, 'b) t = ('a, 'b) either end
-(** ^^^^^^ expected `(?b, ?a) either`, found `(?a, ?b) either` *)
+(**        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `(?b, ?a) either`, found `(?a, ?b) either` *)
 ",
   );
 }
@@ -603,7 +603,7 @@ end
 
 structure Str :> SIG where type ('a, 'b) t = ('a, 'b) either =
     struct type ('a, 'b) t = ('b, 'a) either end
-(** ^^^^^^ expected `(?a, ?b) either`, found `(?b, ?a) either` *)
+(**        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ expected `(?a, ?b) either`, found `(?b, ?a) either` *)
 ",
   );
 }
@@ -614,8 +614,8 @@ fn sig_where_str_more_poly() {
     r"
 signature SIG = sig type 'a t end
 structure Str :> SIG where type 'a t = unit = struct
-(**                                           ^^^^^^ expected 1 type argument, found 2 *)
   type ('a, 'b) t = unit
+(** + expected 1 type argument, found 2 *)
 end
 ",
   );
@@ -649,8 +649,8 @@ fn sig_more_poly() {
     r"
 signature SIG = sig type 'a t end
 structure Str :> SIG = struct
-(**                    ^^^^^^ expected 1 type argument, found 0 *)
   type t = unit
+(** + expected 1 type argument, found 0 *)
 end
 ",
   );
@@ -662,8 +662,8 @@ fn str_less_poly() {
     r"
 signature SIG = sig type 'a t end
 structure Str :> SIG = struct
-(**                    ^^^^^^ expected 1 type argument, found 2 *)
   type ('a, 'b) t = unit
+(** + expected 1 type argument, found 2 *)
 end
 ",
   );
@@ -678,8 +678,8 @@ signature SIG = sig
 end
 
 structure Str :> SIG = struct
-(**                    ^^^^^^ expected `?a * ?b`, found `?b * ?a` *)
   type ('a, 'b) t = 'b * 'a
+(** + expected `?a * ?b`, found `?b * ?a` *)
 end
 ",
   );
@@ -693,8 +693,8 @@ signature SIG = sig
   datatype ('a, 'b) t = T of 'a * 'b
 end
 structure Str :> SIG = struct
-(**                    ^^^^^^ expected `?a * ?b -> (?a, ?b) Str.t`, found `?b * ?a -> (?a, ?b) Str.t` *)
   datatype ('a, 'b) t = T of 'b * 'a
+(** + expected `?a * ?b -> (?a, ?b) Str.t`, found `?b * ?a -> (?a, ?b) Str.t` *)
 end
 ",
   );
@@ -1155,6 +1155,214 @@ fn mutual_datatype_backward() {
 signature SIG = sig
   datatype bar = Bar
   and foo = Foo of bar
+end
+",
+  );
+}
+
+#[test]
+fn mismatch_val_location() {
+  check(
+    r#"
+structure S : sig
+  val i : int
+end = struct
+  val i = ""
+(**   ^ expected `int`, found `string` *)
+end
+"#,
+  );
+}
+
+#[test]
+fn mismatch_fun_location() {
+  check(
+    r#"
+structure S : sig
+  val f : int -> int
+end = struct
+  fun f _ = ""
+(**   ^^^^^^^^ expected `int -> int`, found `int -> string` *)
+end
+"#,
+  );
+}
+
+#[test]
+fn mismatch_val_pat_and_shadow() {
+  check(
+    r#"
+structure S : sig
+  val a : int
+  val b : int
+end = struct
+  val (a, b) = (1, "")
+(**       ^ expected `int`, found `string` *)
+end
+"#,
+  );
+  check(
+    r#"
+structure S : sig
+  val i : int
+end = struct
+  val i = 1
+  val i = ""
+(**   ^ expected `int`, found `string` *)
+end
+"#,
+  );
+}
+
+#[test]
+fn mismatch_nested_structure() {
+  check(
+    r#"
+structure S : sig
+  structure Sub : sig
+    val i : int
+  end
+end = struct
+  structure Sub = struct
+    val i = ""
+(**     ^ expected `int`, found `string` *)
+  end
+end
+"#,
+  );
+  check(
+    r"
+structure S : sig
+  structure Sub : sig
+    val i : int
+  end
+end = struct
+  structure Sub = struct end
+(**               ^^^^^^ missing value required by signature: `i` *)
+end
+",
+  );
+  check(
+    r"
+structure S : sig
+  structure Sub : sig
+    type 'a t
+  end
+end = struct
+  structure Sub = struct
+    type t = int
+(** + expected 1 type argument, found 0 *)
+  end
+end
+",
+  );
+}
+
+#[test]
+fn mismatch_path_stays_on_path() {
+  check(
+    r#"
+structure A = struct
+  val i = ""
+end
+
+structure S : sig
+  val i : int
+end = A
+(**   ^ expected `int`, found `string` *)
+"#,
+  );
+  check(
+    r#"
+structure A = struct
+  val i = ""
+end
+
+structure S : sig
+  structure Sub : sig
+    val i : int
+  end
+end = struct
+  structure Sub = A
+(**               ^ expected `int`, found `string` *)
+end
+"#,
+  );
+}
+
+#[test]
+fn mismatch_open_and_local_and_let() {
+  check(
+    r#"
+structure A = struct
+  val i = ""
+end
+
+structure S : sig
+  val i : int
+end = struct
+  val i = 1
+  open A
+(** + expected `int`, found `string` *)
+end
+"#,
+  );
+  check(
+    r#"
+structure S : sig
+  val i : int
+end = struct
+  val i = ""
+(**   ^ expected `int`, found `string` *)
+  local
+    val i = 1
+  in
+    val _ = i
+  end
+end
+"#,
+  );
+  check(
+    r#"
+structure S : sig
+  val i : int
+end = let
+  val x = ""
+in
+  struct
+    val i = x
+(**     ^ expected `int`, found `string` *)
+  end
+end
+"#,
+  );
+}
+
+#[test]
+fn mismatch_exn_and_datatype_copy() {
+  check(
+    r"
+exception Foo of string
+
+structure S : sig
+  exception E of int
+end = struct
+  exception E = Foo
+(** + expected `int -> exn`, found `string -> exn` *)
+end
+",
+  );
+  check(
+    r"
+structure A = struct
+  datatype d = X
+end
+
+structure S : sig
+  datatype d = X | Y
+end = struct
+  datatype d = datatype A.d
+(** + missing value required by signature: `Y` *)
 end
 ",
   );

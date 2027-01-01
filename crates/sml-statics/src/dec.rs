@@ -2,6 +2,7 @@
 
 use crate::error::ErrorKind;
 use crate::get_env::{get_env, get_env_raw, get_ty_info, get_val_info};
+use crate::idx_env::{IdxEnv, ValIdxEnv};
 use crate::util::{check_name, ins_check_name, ins_no_dupe};
 use crate::{config::Cfg, exp, pat, pat_match::Pat, st::St, ty, unify::unify};
 use fast_hash::{FxHashMap, FxHashSet};
@@ -17,12 +18,13 @@ pub(crate) fn get(
   cx: &Cx,
   ars: &sml_hir::Arenas,
   env: &mut Env,
+  mut idx_env: Option<&mut IdxEnv>,
   decs: &[sml_hir::DecIdx],
 ) {
   match decs[..] {
     [] => return,
     [x] => {
-      get_one(st, cfg, cx, ars, env, x);
+      get_one(st, cfg, cx, ars, env, idx_env, x);
       return;
     }
     _ => {}
@@ -31,7 +33,7 @@ pub(crate) fn get(
   let mut cx = cx.clone();
   let mut one_env = Env::default();
   for &dec in decs {
-    get_one(st, cfg, &cx, ars, &mut one_env, dec);
+    get_one(st, cfg, &cx, ars, &mut one_env, idx_env.as_deref_mut(), dec);
     cx.env.append(&mut one_env.clone());
     env.append(&mut one_env);
   }
@@ -43,6 +45,7 @@ fn get_one(
   cx: &Cx,
   ars: &sml_hir::Arenas,
   env: &mut Env,
+  mut idx_env: Option<&mut IdxEnv>,
   dec: sml_hir::DecIdx,
 ) {
   match &ars.dec[dec] {
@@ -71,8 +74,12 @@ fn get_one(
         }
         idx += 1;
         // @def(25)
-        let (pm_pat, want) =
-          get_pat_and_src_exp(st, pat_cfg, &cx, ars, &mut ve, val_bind, &mut src_exp);
+        let ac = ValPatAc {
+          ve: &mut ve,
+          idx: idx_env.as_deref_mut().map(|x| &mut x.vals),
+          src_exp: &mut src_exp,
+        };
+        let (pm_pat, want) = get_pat_and_src_exp(st, pat_cfg, &cx, ars, ac, val_bind);
         let got = exp::get_and_check_ty_escape(st, exp_cfg, &cx, marker, ars, val_bind.exp);
         unify(st, dec.into(), want, got);
         st.insert_bind(val_bind.pat.map_or(sml_hir::Idx::from(dec), Into::into), pm_pat, want);
@@ -84,7 +91,12 @@ fn get_one(
       let got_pats: Vec<_> = val_binds[idx..]
         .iter()
         .map(|val_bind| {
-          get_pat_and_src_exp(st, pat_cfg, &cx, ars, &mut rec_ve, val_bind, &mut src_exp)
+          let ac = ValPatAc {
+            ve: &mut rec_ve,
+            idx: idx_env.as_deref_mut().map(|x| &mut x.vals),
+            src_exp: &mut src_exp,
+          };
+          get_pat_and_src_exp(st, pat_cfg, &cx, ars, ac, val_bind)
         })
         .collect();
       // merge the recursive and non-recursive ValEnvs, making sure they don't clash.
@@ -138,12 +150,25 @@ fn get_one(
       let mut ty_env = TyEnv::default();
       // @def(27)
       get_ty_binds(st, dec.into(), &mut cx, ars, &mut ty_env, ty_binds);
+      if let Some(idx_env) = idx_env {
+        for (name, _) in ty_env.iter() {
+          idx_env.tys.insert(name.clone(), dec.into());
+        }
+      }
       env.ty_env.append(&mut ty_env);
     }
     // @def(17)
     sml_hir::Dec::Datatype(dat_binds, with_types) => {
       let (mut ty_env, mut big_val_env) =
         get_dat_binds(st, dec.into(), cx.clone(), ars, dat_binds, with_types);
+      if let Some(idx_env) = idx_env {
+        for (name, _) in ty_env.iter() {
+          idx_env.tys.insert(name.clone(), dec.into());
+        }
+        for (name, _) in big_val_env.iter() {
+          idx_env.vals.insert(name.clone(), dec.into());
+        }
+      }
       env.ty_env.append(&mut ty_env);
       env.val_env.append(&mut big_val_env);
     }
@@ -155,6 +180,12 @@ fn get_one(
       }
       match ty_info.val {
         Ok(ty_info) => {
+          if let Some(idx_env) = idx_env {
+            idx_env.tys.insert(name.clone(), dec.into());
+            for (con_name, _) in ty_info.val_env.iter() {
+              idx_env.vals.insert(con_name.clone(), dec.into());
+            }
+          }
           env.ty_env.insert(name.clone(), ty_info.clone());
           env.val_env.append(&mut ty_info.val_env.clone());
         }
@@ -216,15 +247,20 @@ fn get_one(
           }
         }
       }
+      if let Some(idx_env) = idx_env {
+        for (name, _) in val_env.iter() {
+          idx_env.vals.insert(name.clone(), dec.into());
+        }
+      }
       env.val_env.append(&mut val_env);
     }
     // @def(21)
     sml_hir::Dec::Local(local_dec, in_dec) => {
       let mut local_env = Env::default();
-      get(st, cfg, cx, ars, &mut local_env, local_dec);
+      get(st, cfg, cx, ars, &mut local_env, None, local_dec);
       let mut cx = cx.clone();
       cx.env.append(&mut local_env);
-      get(st, cfg, &cx, ars, env, in_dec);
+      get(st, cfg, &cx, ars, env, idx_env, in_dec);
     }
     // @def(22)
     sml_hir::Dec::Open(paths) => {
@@ -234,7 +270,20 @@ fn get_one(
           st.err(dec, e.into());
         }
         match got_env.val {
-          Ok(got_env) => env.append(&mut got_env.clone()),
+          Ok(got_env) => {
+            if let Some(idx_env) = idx_env.as_deref_mut() {
+              for (name, _) in got_env.str_env.iter() {
+                idx_env.strs.insert(name.clone(), (dec.into(), IdxEnv::default()));
+              }
+              for (name, _) in got_env.ty_env.iter() {
+                idx_env.tys.insert(name.clone(), dec.into());
+              }
+              for (name, _) in got_env.val_env.iter() {
+                idx_env.vals.insert(name.clone(), dec.into());
+              }
+            }
+            env.append(&mut got_env.clone());
+          }
           Err(e) => st.err(dec, e.into()),
         }
       }
@@ -242,24 +291,29 @@ fn get_one(
   }
 }
 
+struct ValPatAc<'a> {
+  ve: &'a mut ValEnv,
+  idx: Option<&'a mut ValIdxEnv>,
+  src_exp: &'a mut FxHashMap<str_util::Name, sml_hir::ExpIdx>,
+}
+
 fn get_pat_and_src_exp(
   st: &mut St<'_>,
   cfg: pat::Cfg,
   cx: &Cx,
   ars: &sml_hir::Arenas,
-  ve: &mut ValEnv,
+  ac: ValPatAc<'_>,
   val_bind: &sml_hir::ValBind,
-  src_exp: &mut FxHashMap<str_util::Name, sml_hir::ExpIdx>,
 ) -> (Pat, Ty) {
   // this makes the rank of the bindings from the pat in a `val` the same as the variables bound by
   // any fns on the exp, so we don't generalize a recursive call inside the exp, but we can
   // generalize outside.
   st.syms_tys.tys.inc_meta_var_rank();
-  let ret = pat::get(st, cfg, ars, cx, ve, val_bind.pat);
+  let ret = pat::get(st, cfg, ars, cx, ac.ve, ac.idx, val_bind.pat);
   st.syms_tys.tys.dec_meta_var_rank();
-  for (name, _) in ve.iter() {
-    if !src_exp.contains_key(name) {
-      src_exp.insert(name.clone(), val_bind.exp);
+  for (name, _) in ac.ve.iter() {
+    if !ac.src_exp.contains_key(name) {
+      ac.src_exp.insert(name.clone(), val_bind.exp);
     }
   }
   ret

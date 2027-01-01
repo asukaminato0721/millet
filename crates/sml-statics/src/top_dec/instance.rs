@@ -1,7 +1,9 @@
 //! Signature instantiation.
 
 use crate::error::ErrorKind;
-use crate::{compatible::eq_ty_fn_no_emit, get_env::get_ty_info_raw, st::St, top_dec::realize};
+use crate::{
+  compatible::eq_ty_fn_no_emit, get_env::get_ty_info_raw, idx_env::IdxEnv, st::St, top_dec::realize,
+};
 use sml_statics_types::env::{Env, Sig};
 use sml_statics_types::{ty::TyScheme, util::n_ary_con};
 
@@ -10,6 +12,7 @@ pub(crate) fn env_of_sig(
   idx: sml_hir::Idx,
   subst: &mut realize::TyRealization,
   env: &Env,
+  idx_env: Option<&IdxEnv>,
   sig: &Sig,
 ) {
   for &sym in &sig.ty_names {
@@ -23,9 +26,10 @@ pub(crate) fn env_of_sig(
     }
     let last = path.pop().unwrap();
     let want = ty_scheme.bound_vars.len();
+    let (ty_idx, str_idx) = idx_env.map_or((idx, idx), |e| e.get_ty(idx, &path, last));
     let ty_info = get_ty_info_raw(env, path, last);
     for e in ty_info.disallow {
-      st.err(idx, e.into());
+      st.err(str_idx, e.into());
     }
     match ty_info.val {
       Ok(ty_info) => {
@@ -33,10 +37,10 @@ pub(crate) fn env_of_sig(
         if want == got {
           subst.insert(sym, ty_info.ty_scheme.clone());
         } else {
-          st.err(idx, ErrorKind::WrongNumTyArgs(want, got));
+          st.err(ty_idx, ErrorKind::WrongNumTyArgs(want, got));
         }
       }
-      Err(e) => st.err(idx, e.into()),
+      Err(e) => st.err(str_idx, e.into()),
     }
   }
 }

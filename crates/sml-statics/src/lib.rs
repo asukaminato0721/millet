@@ -12,6 +12,7 @@ mod dec;
 mod error;
 mod exp;
 mod get_env;
+mod idx_env;
 mod pat;
 mod pat_match;
 mod st;

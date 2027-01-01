@@ -1,8 +1,9 @@
 //! Checking patterns.
 
+use crate::idx_env::ValIdxEnv;
 use crate::info::TyEntry;
 use crate::pat_match::{Con, Pat, VariantName};
-use crate::util::{ins_check_name, record};
+use crate::util::{check_name, ins_no_dupe, record};
 use crate::{
   compatible::eq_ty_scheme, config, error::ErrorKind, get_env::get_val_info, st::St, ty,
   unify::unify,
@@ -26,10 +27,11 @@ pub(crate) fn get(
   ars: &sml_hir::Arenas,
   cx: &Cx,
   ve: &mut ValEnv,
+  val_idx_env: Option<&mut ValIdxEnv>,
   pat: sml_hir::PatIdx,
 ) -> (Pat, Ty) {
   let Some(pat_) = pat else { return (Pat::zero(Con::Any, pat), Ty::NONE) };
-  let ret = match get_(st, cfg, ars, cx, ve, pat_) {
+  let ret = match get_(st, cfg, ars, cx, ve, val_idx_env, pat_) {
     Some(x) => x,
     None => PatRet {
       pm_pat: Pat::zero(Con::Any, pat),
@@ -58,6 +60,7 @@ fn get_(
   ars: &sml_hir::Arenas,
   cx: &Cx,
   ve: &mut ValEnv,
+  mut val_idx_env: Option<&mut ValIdxEnv>,
   pat_idx: sml_hir::la_arena::Idx<sml_hir::Pat>,
 ) -> Option<PatRet> {
   let pat = Some(pat_idx);
@@ -88,7 +91,7 @@ fn get_(
       (Pat::zero(con, pat), t)
     }
     sml_hir::Pat::Con(path, argument) => {
-      let argument = argument.map(|x| get(st, cfg, ars, cx, ve, x));
+      let argument = argument.map(|x| get(st, cfg, ars, cx, ve, val_idx_env.as_deref_mut(), x));
       let val_info = get_val_info(&cx.env, path);
       for e in val_info.disallow {
         st.err(pat_idx, e.into());
@@ -103,7 +106,7 @@ fn get_(
         if let Some(notes) = &mut st.syms_tys.notes {
           notes.introduce(ty, pat_idx.into());
         }
-        insert_name(st, pat_idx.into(), cfg.inner, ve, path.last().clone(), ty);
+        insert_name(st, pat_idx.into(), cfg.inner, ve, val_idx_env, path.last().clone(), ty);
         // a little WET with val_info_for_var
         if let Mode::Dynamics = st.info.mode {
           assert!(st.pat_id_statuses.insert(pat_idx, IdStatus::Val).is_none());
@@ -187,7 +190,7 @@ fn get_(
     sml_hir::Pat::Record { rows, allows_other } => {
       let mut label_pats = BTreeMap::<sml_hir::Lab, Pat>::new();
       let rows = record(st, pat_idx.into(), rows, |st, lab, pat| {
-        let (pm_pat, ty) = get(st, cfg, ars, cx, ve, pat);
+        let (pm_pat, ty) = get(st, cfg, ars, cx, ve, val_idx_env.as_deref_mut(), pat);
         label_pats.insert(lab.clone(), pm_pat);
         ty
       });
@@ -204,27 +207,27 @@ fn get_(
     }
     // @def(42)
     sml_hir::Pat::Typed(inner, want) => {
-      let (pm_pat, got) = get(st, cfg, ars, cx, ve, *inner);
+      let (pm_pat, got) = get(st, cfg, ars, cx, ve, val_idx_env, *inner);
       let want = ty::get(st, cx, ars, ty::Mode::Regular, *want);
       unify(st, inner.unwrap_or(pat_idx).into(), want, got);
       (pm_pat, want)
     }
     // @def(43)
     sml_hir::Pat::As(name, pat) => {
-      let (pm_pat, ty) = get(st, cfg, ars, cx, ve, *pat);
+      let (pm_pat, ty) = get(st, cfg, ars, cx, ve, val_idx_env.as_deref_mut(), *pat);
       if !val_info_for_var(cx.env.val_env.get(name)) {
         st.err(pat_idx, ErrorKind::InvalidAsPatName(name.clone()));
       }
-      insert_name(st, pat_idx.into(), cfg.inner, ve, name.clone(), ty);
+      insert_name(st, pat_idx.into(), cfg.inner, ve, val_idx_env, name.clone(), ty);
       (pm_pat, ty)
     }
     sml_hir::Pat::Or(or_pat) => {
       let mut fst_ve = ValEnv::default();
-      let (fst_pm_pat, ty) = get(st, cfg, ars, cx, &mut fst_ve, or_pat.first);
+      let (fst_pm_pat, ty) = get(st, cfg, ars, cx, &mut fst_ve, val_idx_env, or_pat.first);
       let mut pm_pats = vec![fst_pm_pat];
       for &pat in &or_pat.rest {
         let mut rest_ve = ValEnv::default();
-        let (rest_pm_pat, rest_ty) = get(st, cfg, ars, cx, &mut rest_ve, pat);
+        let (rest_pm_pat, rest_ty) = get(st, cfg, ars, cx, &mut rest_ve, None, pat);
         pm_pats.push(rest_pm_pat);
         let idx = sml_hir::Idx::from(pat.unwrap_or(pat_idx));
         unify(st, idx, ty, rest_ty);
@@ -256,7 +259,7 @@ fn get_(
         notes.introduce(ty, pat_idx.into());
       }
       let iter = pats.iter().map(|&inner| {
-        let (pm_pat, inner_ty) = get(st, cfg, ars, cx, ve, inner);
+        let (pm_pat, inner_ty) = get(st, cfg, ars, cx, ve, val_idx_env.as_deref_mut(), inner);
         unify(st, inner.unwrap_or(pat_idx).into(), ty, inner_ty);
         pm_pat
       });
@@ -277,6 +280,7 @@ fn insert_name(
   idx: sml_hir::Idx,
   cfg: config::Cfg,
   ve: &mut ValEnv,
+  val_idx_env: Option<&mut ValIdxEnv>,
   name: str_util::Name,
   ty: Ty,
 ) {
@@ -294,8 +298,15 @@ fn insert_name(
     }
     Mode::BuiltinLib(_) | Mode::PathOrder | Mode::Dynamics => {}
   }
-  if let Some(e) = ins_check_name(ve, name, vi, Item::Val) {
+  if let Some(e) = check_name(&name) {
     st.err(idx, e);
+  } else {
+    if let Some(val_idx_env) = val_idx_env {
+      val_idx_env.insert(name.clone(), idx);
+    }
+    if let Some(e) = ins_no_dupe(ve, name, vi, Item::Val) {
+      st.err(idx, e);
+    }
   }
 }
 

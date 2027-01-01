@@ -103,7 +103,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
     // @def(4)
     sml_hir::Exp::Let(dec, inner) => {
       let mut let_env = Env::default();
-      dec::get(st, cfg, cx, ars, &mut let_env, dec);
+      dec::get(st, cfg, cx, ars, &mut let_env, None, dec);
       let mut cx = cx.clone();
       cx.env.append(&mut let_env);
       get(st, cfg, &cx, ars, *inner)
@@ -382,7 +382,7 @@ fn get_matcher(
   for arm in matcher {
     let mut ve = ValEnv::default();
     let cfg = pat::Cfg { inner: cfg, gz: Generalizable::Sometimes, rec: false };
-    let (pm_pat, pat_ty) = pat::get(st, cfg, ars, cx, &mut ve, arm.pat);
+    let (pm_pat, pat_ty) = pat::get(st, cfg, ars, cx, &mut ve, None, arm.pat);
     for (name, new_vi) in ve.iter() {
       let Some(old_vi) = cx.env.val_env.get(name) else { continue };
       let idx = arm.pat.map_or(idx, Into::into);

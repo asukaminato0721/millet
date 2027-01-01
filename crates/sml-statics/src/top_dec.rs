@@ -10,6 +10,7 @@ mod where_ty;
 
 use crate::error::{ErrorKind, FunctorSugarUser};
 use crate::get_env::{get_env, get_ty_info};
+use crate::idx_env::IdxEnv;
 use crate::util::{ins_check_name, ins_no_dupe};
 use crate::{basis::Bs, config::Cfg, dec, st::St, ty};
 use fast_hash::FxHashSet;
@@ -31,16 +32,34 @@ pub(crate) fn get(
 }
 
 enum StrDecAc<'a> {
-  Env(&'a mut Env),
+  Env(&'a mut Env, Option<&'a mut IdxEnv>),
   Bs(&'a mut Bs),
 }
 
 impl StrDecAc<'_> {
   fn as_mut_env(&mut self) -> &mut Env {
     match self {
-      StrDecAc::Env(env) => env,
+      StrDecAc::Env(env, _) => env,
       StrDecAc::Bs(bs) => &mut bs.env,
     }
+  }
+
+  fn as_mut_env_and_idx(&mut self) -> (&mut Env, Option<&mut IdxEnv>) {
+    match self {
+      StrDecAc::Env(env, idx_env) => (env, idx_env.as_deref_mut()),
+      StrDecAc::Bs(bs) => (&mut bs.env, None),
+    }
+  }
+
+  fn as_mut_idx_env(&mut self) -> Option<&mut IdxEnv> {
+    match self {
+      StrDecAc::Env(_, idx_env) => idx_env.as_deref_mut(),
+      StrDecAc::Bs(_) => None,
+    }
+  }
+
+  fn has_idx_env(&self) -> bool {
+    matches!(self, StrDecAc::Env(_, Some(_)))
   }
 }
 
@@ -62,10 +81,10 @@ fn get_str_dec(
   // @def(59), @def(60)
   let mut bs = bs.clone();
   match ac {
-    StrDecAc::Env(ac) => {
+    StrDecAc::Env(ac, mut idx_env) => {
       let mut one_env = Env::default();
       for &str_dec in str_decs {
-        get_str_dec_one(st, &bs, ars, StrDecAc::Env(&mut one_env), str_dec);
+        get_str_dec_one(st, &bs, ars, StrDecAc::Env(&mut one_env, idx_env.as_deref_mut()), str_dec);
         bs.env.append(&mut one_env.clone());
         ac.append(&mut one_env);
       }
@@ -91,7 +110,8 @@ fn get_str_dec_one(
   match &ars.str_dec[str_dec] {
     // @def(56)
     sml_hir::StrDec::Dec(dec) => {
-      dec::get(st, Cfg::default(), &bs.as_cx(), ars, ac.as_mut_env(), dec);
+      let (env, idx_env) = ac.as_mut_env_and_idx();
+      dec::get(st, Cfg::default(), &bs.as_cx(), ars, env, idx_env, dec);
       if let Some(notes) = &mut st.syms_tys.notes {
         notes.clear();
       }
@@ -102,9 +122,14 @@ fn get_str_dec_one(
       let mut str_env = StrEnv::default();
       for str_bind in str_binds {
         let mut env = Env::new(st.def(str_dec.into()));
+        let mut sub_idx_env = ac.has_idx_env().then(IdxEnv::default);
         st.push_prefix(str_bind.name.clone());
-        get_str_exp(st, bs, ars, &mut env, str_bind.str_exp);
+        get_str_exp(st, bs, ars, &mut env, sub_idx_env.as_mut(), str_bind.str_exp);
         st.pop_prefix();
+        if let Some((idx_env, sub_idx_env)) = ac.as_mut_idx_env().zip(sub_idx_env) {
+          let idx = str_bind.str_exp.map_or(sml_hir::Idx::from(str_dec), sml_hir::Idx::from);
+          idx_env.strs.insert(str_bind.name.clone(), (idx, sub_idx_env));
+        }
         if let Some(e) = ins_no_dupe(&mut str_env, str_bind.name.clone(), env, Item::Struct) {
           st.err(str_dec, e);
         }
@@ -115,7 +140,7 @@ fn get_str_dec_one(
     sml_hir::StrDec::Signature(sig_binds) => {
       let ac = match ac {
         StrDecAc::Bs(ac) => ac,
-        StrDecAc::Env(_) => {
+        StrDecAc::Env(_, _) => {
           st.err(str_dec, ErrorKind::DecNotAllowedHere);
           return;
         }
@@ -139,7 +164,7 @@ fn get_str_dec_one(
     sml_hir::StrDec::Functor(fun_binds) => {
       let ac = match ac {
         StrDecAc::Bs(ac) => ac,
-        StrDecAc::Env(_) => {
+        StrDecAc::Env(_, _) => {
           st.err(str_dec, ErrorKind::DecNotAllowedHere);
           return;
         }
@@ -156,7 +181,7 @@ fn get_str_dec_one(
         let mut body_env = Env::new(st.def(str_dec.into()));
         let marker = st.syms_tys.syms.mark();
         st.push_prefix(str_util::Name::new(format!("{}(...)", fun_bind.functor_name)));
-        get_str_exp(st, &bs_clone, ars, &mut body_env, fun_bind.body);
+        get_str_exp(st, &bs_clone, ars, &mut body_env, None, fun_bind.body);
         st.pop_prefix();
         let mut body_ty_names = TyNameSet::default();
         env_syms::get(&st.syms_tys.tys, &body_env, &mut |x| {
@@ -197,12 +222,15 @@ fn get_str_exp(
   bs: &Bs,
   ars: &sml_hir::Arenas,
   ac: &mut Env,
+  idx_env: Option<&mut IdxEnv>,
   str_exp: sml_hir::StrExpIdx,
 ) {
   let Some(str_exp) = str_exp else { return };
   match &ars.str_exp[str_exp] {
     // @def(50)
-    sml_hir::StrExp::Struct(str_dec) => get_str_dec(st, bs, ars, StrDecAc::Env(ac), str_dec),
+    sml_hir::StrExp::Struct(str_dec) => {
+      get_str_dec(st, bs, ars, StrDecAc::Env(ac, idx_env), str_dec);
+    }
     // @def(51)
     sml_hir::StrExp::Path(path) => {
       let got_env = get_env(&bs.env, path.all_names());
@@ -221,7 +249,11 @@ fn get_str_exp(
     // @def(52), @def(53)
     sml_hir::StrExp::Ascription(inner_str_exp, asc, sig_exp) => {
       let mut str_exp_env = Env::default();
-      get_str_exp(st, bs, ars, &mut str_exp_env, *inner_str_exp);
+      let mut str_exp_idx_env = match st.info.mode {
+        Mode::Regular(_) | Mode::Dynamics => Some(IdxEnv::default()),
+        Mode::BuiltinLib(_) | Mode::PathOrder => None,
+      };
+      get_str_exp(st, bs, ars, &mut str_exp_env, str_exp_idx_env.as_mut(), *inner_str_exp);
       let mut sig_exp_env = Env::default();
       let marker = st.syms_tys.syms.mark();
       let ov = get_sig_exp(st, bs, ars, &mut sig_exp_env, *sig_exp);
@@ -231,9 +263,9 @@ fn get_str_exp(
       let idx = sml_hir::Idx::from(str_exp);
       match st.info.mode {
         Mode::Regular(_) | Mode::Dynamics => {
-          instance::env_of_sig(st, idx, &mut subst, &str_exp_env, &sig);
+          instance::env_of_sig(st, idx, &mut subst, &str_exp_env, str_exp_idx_env.as_ref(), &sig);
           realize::get_env(&mut st.syms_tys.tys, &subst, &mut to_add);
-          enrich::get_env(st, idx, &str_exp_env, &to_add);
+          enrich::get_env(st, idx, &str_exp_env, str_exp_idx_env.as_ref(), &to_add);
         }
         Mode::BuiltinLib(_) => {
           // @test(hover::doc::std_basis_structure)
@@ -293,16 +325,20 @@ fn get_str_exp(
         st.err(str_exp, ErrorKind::MismatchedFunctorSugar(sugar_user));
       }
       let mut arg_env = Env::default();
-      get_str_exp(st, bs, ars, &mut arg_env, *arg_str_exp);
+      let mut arg_idx_env = match st.info.mode {
+        Mode::Regular(_) | Mode::Dynamics => Some(IdxEnv::default()),
+        Mode::BuiltinLib(_) | Mode::PathOrder => None,
+      };
+      get_str_exp(st, bs, ars, &mut arg_env, arg_idx_env.as_mut(), *arg_str_exp);
       let mut subst = realize::TyRealization::default();
       let mut to_add = fun_sig.body_env.clone();
       let arg_idx = sml_hir::Idx::from(arg_str_exp.unwrap_or(str_exp));
-      instance::env_of_sig(st, arg_idx, &mut subst, &arg_env, &fun_sig.param);
+      instance::env_of_sig(st, arg_idx, &mut subst, &arg_env, arg_idx_env.as_ref(), &fun_sig.param);
       gen_fresh_syms(st, &mut subst, &fun_sig.body_ty_names);
       realize::get_env(&mut st.syms_tys.tys, &subst, &mut to_add);
       let mut param_env = fun_sig.param.env.clone();
       realize::get_env(&mut st.syms_tys.tys, &subst, &mut param_env);
-      enrich::get_env(st, arg_idx, &arg_env, &param_env);
+      enrich::get_env(st, arg_idx, &arg_env, arg_idx_env.as_ref(), &param_env);
       let def = st.def_opt(idx);
       for (_, env) in to_add.str_env.iter_mut() {
         env.defs.extend(def.iter().copied());
@@ -320,10 +356,10 @@ fn get_str_exp(
     // @def(55)
     sml_hir::StrExp::Let(str_dec, str_exp) => {
       let mut let_env = Env::default();
-      get_str_dec(st, bs, ars, StrDecAc::Env(&mut let_env), str_dec);
+      get_str_dec(st, bs, ars, StrDecAc::Env(&mut let_env, None), str_dec);
       let mut bs = bs.clone();
       bs.env.append(&mut let_env);
-      get_str_exp(st, &bs, ars, ac, *str_exp);
+      get_str_exp(st, &bs, ars, ac, idx_env, *str_exp);
     }
   }
 }

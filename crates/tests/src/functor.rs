@@ -34,7 +34,7 @@ functor F (A: sig
   exception Foo
 end) = struct end
 structure S = F (struct val Foo = Bar end)
-(**              ^^^^^^ incompatible identifier statuses: `Foo` *)
+(**                         ^^^ incompatible identifier statuses: `Foo` *)
 ",
   );
 }
@@ -372,5 +372,45 @@ structure Foo = MkFoo ()
 val no : Foo.t = 5
 (** + expected `Foo.t`, found `int` *)
 ",
+  );
+}
+
+#[test]
+fn mismatch_arg_location() {
+  check(
+    r#"
+functor F (A : sig val i : int end) = struct end
+structure S = F (struct val i = "" end)
+(**                         ^ expected `int`, found `string` *)
+"#,
+  );
+  check(
+    r#"
+functor F (val i : int) = struct end
+structure S = F (val i = "")
+(**                  ^ expected `int`, found `string` *)
+"#,
+  );
+  check(
+    r#"
+structure A = struct val i = "" end
+functor F (A : sig val i : int end) = struct end
+structure S = F (A)
+(**              ^ expected `int`, found `string` *)
+"#,
+  );
+}
+
+#[test]
+fn mismatch_body_location() {
+  check(
+    r#"
+functor F (A : sig end) : sig
+  val i : int
+end = struct
+  val i = ""
+(**   ^ expected `int`, found `string` *)
+end
+"#,
   );
 }
