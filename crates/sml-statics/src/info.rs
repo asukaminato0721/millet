@@ -271,6 +271,16 @@ impl Info {
     let ty = ty_entry.ty.display(st, config::DiagnosticLines::One);
     Some(format!(" : {ty}"))
   }
+
+  /// Returns the type and optional polymorphic type scheme associated with this expression.
+  #[must_use]
+  pub fn get_exp_ty(
+    &self,
+    exp: sml_hir::la_arena::Idx<sml_hir::Exp>,
+  ) -> Option<(Ty, Option<&TyScheme>)> {
+    let ty_entry = self.entries.tys.exp.get(exp)?;
+    Some((ty_entry.ty, ty_entry.ty_scheme.as_ref()))
+  }
 }
 
 #[derive(Debug, Clone)]

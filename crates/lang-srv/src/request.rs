@@ -133,6 +133,16 @@ fn go(st: &mut St, mut r: Request) -> ControlFlow<Result<()>, Request> {
     st.cx.send_response(Response::new_ok(id, res));
     Ok(())
   })?;
+  r = helpers::try_req::<lsp_types::request::SignatureHelpRequest, _>(r, |id, params| {
+    let params = params.text_document_position_params;
+    let pos = convert::text_doc_pos_params(&mut st.cx.paths, &params)?;
+    let res = st
+      .analysis
+      .signature_help(pos)
+      .map(|help| convert::signature_help(help, st.cx.signature_help_label_offset));
+    st.cx.send_response(Response::new_ok(id, res));
+    Ok(())
+  })?;
   r = helpers::try_req::<lsp_types::request::InlayHintRequest, _>(r, |id, params| {
     let url = params.text_document.uri;
     let path = convert::url_to_path_id(&mut st.cx.paths, &url)?;

@@ -256,3 +256,44 @@ pub(crate) fn inlay_hint(hint: analysis::InlayHint) -> lsp_types::InlayHint {
     data: None,
   }
 }
+
+pub(crate) fn signature_help(
+  help: analysis::SignatureHelp,
+  label_offset_support: bool,
+) -> lsp_types::SignatureHelp {
+  let parameters: Vec<_> = help
+    .parameters
+    .into_iter()
+    .map(|range| {
+      let label = if label_offset_support {
+        let start = utf16_len(&help.label[..range.start]);
+        let end = utf16_len(&help.label[..range.end]);
+        lsp_types::ParameterLabel::LabelOffsets([start, end])
+      } else {
+        lsp_types::ParameterLabel::Simple(help.label[range].to_owned())
+      };
+      lsp_types::ParameterInformation { label, documentation: None }
+    })
+    .collect();
+  let active_parameter = help.active_parameter.and_then(|x| u32::try_from(x).ok());
+  let documentation = help.documentation.map(|value| {
+    lsp_types::Documentation::MarkupContent(lsp_types::MarkupContent {
+      kind: lsp_types::MarkupKind::Markdown,
+      value,
+    })
+  });
+  lsp_types::SignatureHelp {
+    signatures: vec![lsp_types::SignatureInformation {
+      label: help.label,
+      documentation,
+      parameters: Some(parameters),
+      active_parameter,
+    }],
+    active_signature: Some(0),
+    active_parameter,
+  }
+}
+
+fn utf16_len(s: &str) -> u32 {
+  u32::try_from(s.encode_utf16().count()).unwrap_or(u32::MAX)
+}

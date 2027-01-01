@@ -15,6 +15,7 @@ pub(crate) const HELP_FIX: &str = "Learn how to fix";
 pub(crate) struct Cx {
   pub(crate) options: config::init::Options,
   pub(crate) registered_for_watched_files: bool,
+  pub(crate) signature_help_label_offset: bool,
   pub(crate) paths: paths::Store,
   pub(crate) open_paths: paths::PathSet,
   pub(crate) fs: paths::RealFileSystem,

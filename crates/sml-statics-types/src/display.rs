@@ -21,6 +21,22 @@ impl Ty {
     }
   }
 
+  /// Returns a value that displays this with optional bound type variables.
+  #[must_use]
+  pub fn display_with_bound_vars<'a>(
+    self,
+    bound_vars: Option<&'a BoundTyVars>,
+    st: &'a St,
+    lines: config::DiagnosticLines,
+  ) -> impl fmt::Display {
+    TyDisplay {
+      cx: TyDisplayCx { bound_vars, named: None, st },
+      ty: self,
+      prec: TyPrec::Arrow,
+      pretty: Pretty::from_diagnostic_lines(lines),
+    }
+  }
+
   /// Returns a value that display this with type names.
   #[must_use]
   pub fn display_with_names<'a>(

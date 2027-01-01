@@ -851,6 +851,12 @@ In SML files, Millet can show inlay hints with type annotations.
 
 In VS Code, inlay hints can be enabled or disabled across the entire editor via `editor.inlayHints.enabled`.
 
+### Parameter hints
+
+In SML files, Millet can show parameter hints (LSP signature help) when calling functions, displaying parameter names, types, and documentation for the active argument.
+
+In VS Code, parameter hints can be enabled or disabled across the entire editor via `editor.parameterHints.enabled`.
+
 ### Jump/peek definition
 
 In SML files, Millet allows jumping to or peeking the definition of named items, like variables.

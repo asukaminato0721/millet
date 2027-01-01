@@ -25,9 +25,24 @@ pub(crate) fn init(init: lsp_types::InitializeParams, sender: Sender<Message>) -
     unify_extra_help: options.diagnostics.unify_extra_help,
   };
   let analysis = analysis::Analysis::new(analysis::StdBasis::full(), analysis_options);
+  let signature_help_label_offset = init
+    .capabilities
+    .text_document
+    .as_ref()
+    .and_then(|x| {
+      x.signature_help
+        .as_ref()?
+        .signature_information
+        .as_ref()?
+        .parameter_information
+        .as_ref()?
+        .label_offset_support
+    })
+    .unwrap_or_default();
   let mut cx = Cx {
     options,
     registered_for_watched_files: false,
+    signature_help_label_offset,
     paths: paths::Store::new(),
     open_paths: paths::PathSet::default(),
     fs: paths::RealFileSystem::default(),

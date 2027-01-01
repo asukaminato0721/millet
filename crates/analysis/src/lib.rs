@@ -3,6 +3,7 @@
 pub mod diagnostic;
 
 mod matcher;
+mod signature_help;
 mod source_files;
 
 use fast_hash::FxHashSet;
@@ -16,6 +17,7 @@ use text_pos::{PositionDb, PositionUtf16, RangeUtf16};
 use text_size_util::TextRange;
 
 pub use mlb_statics::StdBasis;
+pub use signature_help::SignatureHelp;
 
 /// The url to go to for information about diagnostics.
 pub const URL: &str = "https://github.com/azdavis/millet/blob/main/docs/diagnostics";
@@ -387,6 +389,12 @@ impl Analysis {
         Some(ac)
       }
     })
+  }
+
+  /// Returns signature help (parameter hints) for the position.
+  #[must_use]
+  pub fn signature_help(&self, pos: WithPath<PositionUtf16>) -> Option<SignatureHelp> {
+    signature_help::get(self, pos)
   }
 
   /// Returns all inlay hints for the range.
