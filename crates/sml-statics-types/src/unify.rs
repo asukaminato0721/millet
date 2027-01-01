@@ -2,10 +2,10 @@
 
 use crate::sym::{Sym, Syms};
 use crate::ty::{
-  MetaTyVarData, RecordData, Ty, TyData, TyKind, TyVarKind, Tys, UnsolvedMetaTyVarData,
-  UnsolvedMetaTyVarKind,
+  MetaTyVarData, RecordData, Ty, TyData, TyKind, TyVarKind, Tys, UnsolvedMetaTyVarKind,
 };
 use crate::{equality, notes::Notes, overload};
+use fast_hash::FxHashSet;
 use std::collections::BTreeSet;
 
 /// An error when unifying.
@@ -65,31 +65,55 @@ pub fn unify(
   want: Ty,
   got: Ty,
 ) -> Result<(), Error> {
-  let (want, want_data) = tys.canonicalize(want);
-  let (got, got_data) = tys.canonicalize(got);
+  let mut seen = FxHashSet::<(Ty, Ty)>::default();
+  unify_go(notes, tys, syms, &mut seen, 0, want, got)
+}
+
+fn ordered_pair(a: Ty, b: Ty) -> (Ty, Ty) {
+  if a < b { (a, b) } else { (b, a) }
+}
+
+fn unify_go(
+  notes: &mut Option<Notes>,
+  tys: &mut Tys,
+  syms: &Syms,
+  seen: &mut FxHashSet<(Ty, Ty)>,
+  depth: u32,
+  want: Ty,
+  got: Ty,
+) -> Result<(), Error> {
+  let want = tys.repr(want);
+  let got = tys.repr(got);
   // if `Ty`s are `==`, they are semantically the same type, because of interning.
   if want == got {
     return Ok(());
   }
-  match (want_data, got_data) {
-    (TyData::None, _) | (_, TyData::None) => Ok(()),
-    (TyData::BoundVar(_), _) | (_, TyData::BoundVar(_)) => {
+  match (want.kind, got.kind) {
+    (TyKind::None, _) | (_, TyKind::None) => Ok(()),
+    (TyKind::BoundVar, _) | (_, TyKind::BoundVar) => {
       unreachable!("bound vars should be instantiated")
     }
-    (TyData::UnsolvedMetaVar(umv), _) => unify_mv(notes, tys, syms, want, umv, got),
-    (_, TyData::UnsolvedMetaVar(umv)) => unify_mv(notes, tys, syms, got, umv, want),
-    (TyData::FixedVar(want), TyData::FixedVar(got)) => {
+    (TyKind::MetaVar, _) => unify_mv(notes, tys, syms, seen, depth, want, got),
+    (_, TyKind::MetaVar) => unify_mv(notes, tys, syms, seen, depth, got, want),
+    (TyKind::FixedVar, TyKind::FixedVar) => {
       // already checked not equal
-      Err(Incompatible::FixedTyVar(want.ty_var, got.ty_var).into())
+      let want_fv = tys.fixed_var_data[want.idx.to_usize()].ty_var.clone();
+      let got_fv = tys.fixed_var_data[got.idx.to_usize()].ty_var.clone();
+      Err(Incompatible::FixedTyVar(want_fv, got_fv).into())
     }
-    (TyData::Record(want_rows), TyData::Record(mut got_rows)) => {
+    (TyKind::Record, TyKind::Record) => {
+      if depth >= 2 && !seen.insert(ordered_pair(want, got)) {
+        return Ok(());
+      }
+      let want_rows = tys.record.get_data(want.idx).clone();
+      let mut got_rows = tys.record.get_data(got.idx).clone();
       let mut missing = BTreeSet::<sml_hir::Lab>::default();
       for (lab, want_ty) in want_rows {
         match got_rows.remove(&lab) {
           None => {
             missing.insert(lab);
           }
-          Some(got_ty) => unify(notes, tys, syms, want_ty, got_ty)?,
+          Some(got_ty) => unify_go(notes, tys, syms, seen, depth + 1, want_ty, got_ty)?,
         }
       }
       if got_rows.is_empty() && missing.is_empty() {
@@ -99,59 +123,68 @@ pub fn unify(
         Err(Incompatible::MismatchedRows { missing, extra }.into())
       }
     }
-    (TyData::Con(want), TyData::Con(got)) => {
-      if want.sym != got.sym {
-        return Err(Incompatible::Con(want.sym, got.sym).into());
+    (TyKind::Con, TyKind::Con) => {
+      if depth >= 2 && !seen.insert(ordered_pair(want, got)) {
+        return Ok(());
       }
-      assert_eq!(want.args.len(), got.args.len());
-      for (&want, &got) in want.args.iter().zip(got.args.iter()) {
-        unify(notes, tys, syms, want, got)?;
+      let want_sym = tys.con.get_data(want.idx).sym;
+      let got_sym = tys.con.get_data(got.idx).sym;
+      if want_sym != got_sym {
+        return Err(Incompatible::Con(want_sym, got_sym).into());
+      }
+      let len = tys.con.get_data(want.idx).args.len();
+      assert_eq!(len, tys.con.get_data(got.idx).args.len());
+      for i in 0..len {
+        let want_arg = tys.con.get_data(want.idx).args[i];
+        let got_arg = tys.con.get_data(got.idx).args[i];
+        unify_go(notes, tys, syms, seen, depth + 1, want_arg, got_arg)?;
       }
       Ok(())
     }
-    (TyData::Fn(want), TyData::Fn(got)) => {
-      unify(notes, tys, syms, want.param, got.param)?;
-      unify(notes, tys, syms, want.res, got.res)
+    (TyKind::Fn, TyKind::Fn) => {
+      if depth >= 2 && !seen.insert(ordered_pair(want, got)) {
+        return Ok(());
+      }
+      let want_data = tys.fn_.get_data(want.idx);
+      let (want_param, want_res) = (want_data.param, want_data.res);
+      let got_data = tys.fn_.get_data(got.idx);
+      let (got_param, got_res) = (got_data.param, got_data.res);
+      unify_go(notes, tys, syms, seen, depth + 1, want_param, got_param)?;
+      unify_go(notes, tys, syms, seen, depth + 1, want_res, got_res)
     }
     _ => Err(Incompatible::HeadMismatch(want, got).into()),
   }
 }
 
-/// unifies mv, which is currently unsolved and has data `mv_data`, which describes the
-/// restrictions if any on it, with ty.
+/// unifies mv, which is currently canonically unsolved, with ty.
 fn unify_mv(
   notes: &mut Option<Notes>,
   tys: &mut Tys,
   syms: &Syms,
+  seen: &mut FxHashSet<(Ty, Ty)>,
+  depth: u32,
   mv: Ty,
-  mv_data: UnsolvedMetaTyVarData,
   ty: Ty,
 ) -> Result<(), Error> {
+  debug_assert_eq!(tys.repr_ref(mv), mv);
+  debug_assert_eq!(tys.repr_ref(ty), ty);
   debug_assert!(matches!(tys.data(mv), TyData::UnsolvedMetaVar(_)));
-  debug_assert_eq!(tys.canonicalize(mv).0, mv);
-  debug_assert_eq!(tys.canonicalize(ty).0, ty);
-  // make sure we're trying to solve the right ty.
-  let ty = {
-    let mut tmp = ty;
-    while let TyKind::MetaVar = ty.kind {
-      match &tys.meta_var_data[ty.idx.to_usize()] {
-        MetaTyVarData::Solved(new_ty) => tmp = *new_ty,
-        MetaTyVarData::Unsolved(_) => break,
-      }
-    }
-    tmp
-  };
   // allow solving to itself as a no-op.
   if mv == ty {
     return Ok(());
   }
-  // adjust the ranks for meta vars in ty, and also fail if the occurs check fails.
-  match adjust_mv_ranks(tys, mv, &mv_data, ty) {
-    Ok(()) => {}
-    Err(()) => return Err(Error::Circularity(Circularity { meta_var: mv, ty })),
+  // occurs check before solving.
+  if tys.occurs(mv, ty) {
+    return Err(Error::Circularity(Circularity { meta_var: mv, ty }));
   }
+  let (mv_rank, mv_kind) = match &tys.meta_var_data[mv.idx.to_usize()] {
+    MetaTyVarData::Unsolved(umv) => (umv.rank, umv.kind.clone()),
+    MetaTyVarData::Solved(_) => unreachable!("mv must be canonically unsolved"),
+  };
+  // lazily update the level of ty to be no higher than mv_rank.
+  tys.update_level(mv_rank, ty);
   // check that ty is compatible with what that meta var currently is.
-  match mv_data.kind {
+  match mv_kind {
     UnsolvedMetaTyVarKind::Kind(kind) => match kind {
       // mv is a regular meta var, allowing all types.
       TyVarKind::Regular => {}
@@ -222,7 +255,7 @@ fn unify_mv(
         for (lab, want) in want.rows {
           match got_rows.remove(&lab) {
             None => return Err(Incompatible::UnresolvedRecordMissingRow(lab).into()),
-            Some(got) => unify(notes, tys, syms, want, got)?,
+            Some(got) => unify_go(notes, tys, syms, seen, depth + 1, want, got)?,
           }
         }
       }
@@ -248,11 +281,15 @@ fn unify_mv(
           UnsolvedMetaTyVarKind::UnresolvedRecord(got) => {
             for (lab, got) in got.rows {
               if let Some(&want) = want.rows.get(&lab) {
-                unify(notes, tys, syms, want, got)?;
+                unify_go(notes, tys, syms, seen, depth + 1, want, got)?;
               }
               want.rows.insert(lab, got);
             }
           }
+        }
+        let ty_rank = tys.unsolved_meta_var(ty).rank;
+        for &row_ty in want.rows.values() {
+          tys.update_level(ty_rank, row_ty);
         }
         if let Some(notes) = notes {
           notes.record(ty, want.clone());
@@ -267,48 +304,4 @@ fn unify_mv(
   }
   tys.meta_var_data[mv.idx.to_usize()] = MetaTyVarData::Solved(ty);
   Ok(())
-}
-
-/// adjust the ranks of all unsolved meta vars in `ty` to be no higher than the rank of the meta var
-/// with the given unsolved data, which is about to be solved to `ty`. also check this meta var does
-/// not appear in `ty` (the "occurs check").
-fn adjust_mv_ranks(
-  tys: &mut Tys,
-  mv: Ty,
-  mv_data: &UnsolvedMetaTyVarData,
-  ty: Ty,
-) -> Result<(), ()> {
-  let (ty, data) = tys.canonicalize(ty);
-  match data {
-    // the interesting case
-    TyData::UnsolvedMetaVar(ty_mv_unsolved) => {
-      if mv == ty {
-        return Err(());
-      }
-      if mv_data.rank < ty_mv_unsolved.rank {
-        tys.unsolved_meta_var(ty).rank = mv_data.rank;
-      }
-      Ok(())
-    }
-    // no-op base cases
-    TyData::None | TyData::BoundVar(_) | TyData::FixedVar(_) => Ok(()),
-    // recursive cases
-    TyData::Record(rows) => {
-      for (_, ty) in rows {
-        adjust_mv_ranks(tys, mv, mv_data, ty)?;
-      }
-      Ok(())
-    }
-    TyData::Con(data) => {
-      for ty in data.args {
-        adjust_mv_ranks(tys, mv, mv_data, ty)?;
-      }
-      Ok(())
-    }
-    TyData::Fn(data) => {
-      adjust_mv_ranks(tys, mv, mv_data, data.param)?;
-      adjust_mv_ranks(tys, mv, mv_data, data.res)?;
-      Ok(())
-    }
-  }
 }

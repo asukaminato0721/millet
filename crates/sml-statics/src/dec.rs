@@ -8,7 +8,7 @@ use fast_hash::{FxHashMap, FxHashSet};
 use sml_statics_types::env::{Cx, Env};
 use sml_statics_types::info::{IdStatus, TyEnv, TyInfo, ValEnv, ValInfo};
 use sml_statics_types::sym::{Equality, StartedSym, SymValEnv};
-use sml_statics_types::ty::{Generalizable, Ty, TyData, TyScheme, TyVarSrc};
+use sml_statics_types::ty::{Ty, TyData, TyScheme, TyVarSrc};
 use sml_statics_types::{equality, generalize, item::Item};
 
 pub(crate) fn get(
@@ -52,6 +52,7 @@ fn get_one(
         st.err(dec, ErrorKind::DecWithoutEffect);
       }
       let mut cx = cx.clone();
+      st.syms_tys.tys.enter_level();
       let fixed = add_fixed_ty_vars(st, dec.into(), &mut cx, TyVarSrc::Val, ty_vars);
       // we actually resort to indexing logic because this is a little weird:
       // - we represent the recursive nature of ValBinds (and all other things that recurse with
@@ -62,7 +63,7 @@ fn get_one(
       let mut ve = ValEnv::default();
       let mut src_exp = FxHashMap::<str_util::Name, sml_hir::ExpIdx>::default();
       let exp_cfg = Cfg { mark_defined: true };
-      let mut pat_cfg = pat::Cfg { inner: cfg, gz: Generalizable::Sometimes, rec: false };
+      let mut pat_cfg = pat::Cfg { inner: cfg, rec: false };
       let marker = st.syms_tys.syms.mark();
       while let Some(val_bind) = val_binds.get(idx) {
         if val_bind.rec {
@@ -109,6 +110,7 @@ fn get_one(
         unify(st, dec.into(), want, got);
         st.insert_bind(dec.into(), pm_pat, want);
       }
+      st.syms_tys.tys.leave_level();
       let mut generalized = FxHashSet::<sml_hir::ExpIdx>::default();
       // generalize the entire merged ValEnv.
       for (name, val_info) in ve.iter_mut() {
@@ -251,12 +253,7 @@ fn get_pat_and_src_exp(
   val_bind: &sml_hir::ValBind,
   src_exp: &mut FxHashMap<str_util::Name, sml_hir::ExpIdx>,
 ) -> (Pat, Ty) {
-  // this makes the rank of the bindings from the pat in a `val` the same as the variables bound by
-  // any fns on the exp, so we don't generalize a recursive call inside the exp, but we can
-  // generalize outside.
-  st.syms_tys.tys.inc_meta_var_rank();
   let ret = pat::get(st, cfg, ars, cx, ve, val_bind.pat);
-  st.syms_tys.tys.dec_meta_var_rank();
   for (name, _) in ve.iter() {
     if !src_exp.contains_key(name) {
       src_exp.insert(name.clone(), val_bind.exp);

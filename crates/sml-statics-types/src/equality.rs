@@ -3,10 +3,9 @@
 use crate::info::TyInfo;
 use crate::overload;
 use crate::sym::{Equality, Sym, Syms};
-use crate::ty::{
-  Generalizable, RecordData, Ty, TyData, TyScheme, TyVarKind, Tys, UnsolvedMetaTyVarKind,
-};
+use crate::ty::{RecordData, Ty, TyData, TyScheme, TyVarKind, Tys, UnsolvedMetaTyVarKind};
 use crate::util::instantiate;
+use fast_hash::FxHashSet;
 use std::fmt;
 
 /// The result type for this module.
@@ -55,6 +54,15 @@ where
 /// - Any overloaded meta type variables to be overloaded at a equality-only version of that
 ///   overload.
 pub(crate) fn get_ty(syms: &Syms, tys: &mut Tys, ty: Ty) -> Result {
+  let mut seen = FxHashSet::<Ty>::default();
+  get_ty_go(syms, tys, &mut seen, ty)
+}
+
+fn get_ty_go(syms: &Syms, tys: &mut Tys, seen: &mut FxHashSet<Ty>, ty: Ty) -> Result {
+  let ty = tys.repr(ty);
+  if !seen.insert(ty) {
+    return Ok(());
+  }
   match tys.data(ty) {
     TyData::None => Ok(()),
     TyData::BoundVar(_) => unreachable!("bound vars should be instantiated"),
@@ -74,7 +82,7 @@ pub(crate) fn get_ty(syms: &Syms, tys: &mut Tys, ty: Ty) -> Result {
           }
         },
       },
-      UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => get_record(syms, tys, &ur.rows),
+      UnsolvedMetaTyVarKind::UnresolvedRecord(ur) => get_record(syms, tys, seen, &ur.rows),
     },
     TyData::FixedVar(fv) => {
       if fv.ty_var.is_equality() {
@@ -83,8 +91,8 @@ pub(crate) fn get_ty(syms: &Syms, tys: &mut Tys, ty: Ty) -> Result {
         Err(NotEqTy::FixedTyVar)
       }
     }
-    TyData::Record(rows) => get_record(syms, tys, &rows),
-    TyData::Con(data) => get_con(syms, tys, &data.args, data.sym),
+    TyData::Record(rows) => get_record(syms, tys, seen, &rows),
+    TyData::Con(data) => get_con(syms, tys, seen, &data.args, data.sym),
     TyData::Fn(_) => Err(NotEqTy::Fn),
   }
 }
@@ -100,8 +108,8 @@ fn equality_composite(comp: overload::Composite) -> overload::Overload {
   }
 }
 
-fn get_record(syms: &Syms, tys: &mut Tys, rows: &RecordData) -> Result {
-  all(rows.values().map(|&ty| get_ty(syms, tys, ty)))
+fn get_record(syms: &Syms, tys: &mut Tys, seen: &mut FxHashSet<Ty>, rows: &RecordData) -> Result {
+  all(rows.values().map(|&ty| get_ty_go(syms, tys, seen, ty)))
 }
 
 fn get_basic(syms: &Syms, tys: &mut Tys, ov: overload::Basic) -> Result {
@@ -125,17 +133,18 @@ fn get_basic_opt(ov: overload::Basic) -> Result {
 
 fn get_basic_naive(syms: &Syms, tys: &mut Tys, ov: overload::Basic) -> Result {
   let ov_syms = syms.overloads()[ov].clone();
-  all(ov_syms.into_iter().map(|sym| get_con(syms, tys, &[], sym)))
+  let mut seen = FxHashSet::<Ty>::default();
+  all(ov_syms.into_iter().map(|sym| get_con(syms, tys, &mut seen, &[], sym)))
 }
 
-fn get_con(syms: &Syms, tys: &mut Tys, args: &[Ty], sym: Sym) -> Result {
+fn get_con(syms: &Syms, tys: &mut Tys, seen: &mut FxHashSet<Ty>, args: &[Ty], sym: Sym) -> Result {
   let equality = match syms.get(sym) {
     Some(sym_info) => sym_info.equality,
     None => Equality::Never,
   };
   match equality {
     Equality::Always => Ok(()),
-    Equality::Sometimes => all(args.iter().map(|&ty| get_ty(syms, tys, ty))),
+    Equality::Sometimes => all(args.iter().map(|&ty| get_ty_go(syms, tys, seen, ty))),
     Equality::Never => Err(NotEqTy::Sym),
   }
 }
@@ -146,7 +155,7 @@ fn get_con(syms: &Syms, tys: &mut Tys, args: &[Ty], sym: Sym) -> Result {
 ///
 /// If it doesn't respect equality.
 pub fn get_ty_scheme(syms: &Syms, tys: &mut Tys, ty_scheme: &TyScheme) -> Result {
-  let ty = instantiate(tys, Generalizable::Always, ty_scheme);
+  let ty = instantiate(tys, ty_scheme);
   get_ty(syms, tys, ty)
 }
 

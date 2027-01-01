@@ -8,9 +8,10 @@ use crate::info::TyEntry;
 use crate::util::record;
 use crate::{config::Cfg, pat_match::Pat};
 use crate::{dec, pat, st::St, ty, unify::unify};
+use fast_hash::FxHashSet;
 use sml_statics_types::env::{Cx, Env};
 use sml_statics_types::sym::{Sym, SymsMarker};
-use sml_statics_types::ty::{Generalizable, RecordData, Ty, TyData, TyScheme, TyVarKind, Tys};
+use sml_statics_types::ty::{RecordData, Ty, TyData, TyScheme, TyVarKind, Tys};
 use sml_statics_types::util::{get_scon, instantiate};
 use sml_statics_types::{def, info::ValEnv, item::Item, mode::Mode};
 
@@ -35,12 +36,12 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
   let mut ty_scheme = None::<TyScheme>;
   let ret = match &ars.exp[exp] {
     sml_hir::Exp::Hole => {
-      let mv = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+      let mv = st.syms_tys.tys.meta_var(TyVarKind::Regular);
       st.err(exp, ErrorKind::ExpHole(mv));
       mv
     }
     // @def(1)
-    sml_hir::Exp::SCon(scon) => get_scon(st.syms_tys, Generalizable::Always, scon, exp.into()),
+    sml_hir::Exp::SCon(scon) => get_scon(st.syms_tys, scon, exp.into()),
     // @def(2)
     sml_hir::Exp::Path(path) => {
       let val_info = get_val_info(&cx.env, path);
@@ -66,7 +67,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
             }
           }
           st.info.entries.defs.exp.insert(exp, val_info.defs.clone());
-          instantiate(&mut st.syms_tys.tys, Generalizable::Always, &val_info.ty_scheme)
+          instantiate(&mut st.syms_tys.tys, &val_info.ty_scheme)
         }
       }
     }
@@ -123,7 +124,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
           data.res
         }
         _ => {
-          let ret = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+          let ret = st.syms_tys.tys.meta_var(TyVarKind::Regular);
           if let Some(notes) = &mut st.syms_tys.notes {
             notes.introduce(ret, exp.into());
           }
@@ -150,7 +151,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
     sml_hir::Exp::Raise(inner) => {
       let got = get(st, cfg, cx, ars, *inner);
       unify(st, inner.unwrap_or(exp).into(), Ty::EXN, got);
-      let ret = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+      let ret = st.syms_tys.tys.meta_var(TyVarKind::Regular);
       if let Some(notes) = &mut st.syms_tys.notes {
         notes.introduce(ret, exp.into());
       }
@@ -180,7 +181,7 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
     }
     // Successor ML extension
     sml_hir::Exp::Vector(exps) => {
-      let ty = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+      let ty = st.syms_tys.tys.meta_var(TyVarKind::Regular);
       if let Some(notes) = &mut st.syms_tys.notes {
         notes.introduce(ty, exp.into());
       }
@@ -370,18 +371,17 @@ fn get_matcher(
   ars: &sml_hir::Arenas,
   matcher: &[sml_hir::Arm],
 ) -> (Vec<Pat>, Ty, Ty) {
-  let param_ty = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
-  let res_ty = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+  let param_ty = st.syms_tys.tys.meta_var(TyVarKind::Regular);
+  let res_ty = st.syms_tys.tys.meta_var(TyVarKind::Regular);
   if let Some(notes) = &mut st.syms_tys.notes {
     notes.introduce(param_ty, idx);
     notes.introduce(res_ty, idx);
   }
   let mut pats = Vec::<Pat>::new();
-  st.syms_tys.tys.inc_meta_var_rank();
   // @def(14)
   for arm in matcher {
     let mut ve = ValEnv::default();
-    let cfg = pat::Cfg { inner: cfg, gz: Generalizable::Sometimes, rec: false };
+    let cfg = pat::Cfg { inner: cfg, rec: false };
     let (pm_pat, pat_ty) = pat::get(st, cfg, ars, cx, &mut ve, arm.pat);
     for (name, new_vi) in ve.iter() {
       let Some(old_vi) = cx.env.val_env.get(name) else { continue };
@@ -395,22 +395,41 @@ fn get_matcher(
     unify(st, arm.exp.map_or(idx, Into::into), res_ty, exp_ty);
     pats.push(pm_pat);
   }
-  st.syms_tys.tys.dec_meta_var_rank();
   (pats, param_ty, res_ty)
 }
 
 fn ty_escape(tys: &Tys, cx: &Cx, m: SymsMarker, ty: Ty) -> Option<Ty> {
-  match tys.data(ty) {
+  let mut seen = FxHashSet::<Ty>::default();
+  ty_escape_go(tys, cx, m, &mut seen, ty)
+}
+
+fn ty_escape_go(tys: &Tys, cx: &Cx, m: SymsMarker, seen: &mut FxHashSet<Ty>, ty: Ty) -> Option<Ty> {
+  let (ty, data) = tys.canonicalize(ty);
+  match data {
     TyData::None | TyData::BoundVar(_) | TyData::UnsolvedMetaVar(_) => None,
     TyData::FixedVar(fv) => (!cx.fixed.contains_key(&fv.ty_var)).then_some(ty),
-    TyData::Record(rows) => rows.values().find_map(|&ty| ty_escape(tys, cx, m, ty)),
-    TyData::Con(data) => data
-      .sym
-      .generated_after(m)
-      .then_some(ty)
-      .or_else(|| data.args.iter().find_map(|&ty| ty_escape(tys, cx, m, ty))),
+    TyData::Record(rows) => {
+      if !seen.insert(ty) {
+        return None;
+      }
+      rows.values().find_map(|&ty| ty_escape_go(tys, cx, m, seen, ty))
+    }
+    TyData::Con(data) => {
+      if !seen.insert(ty) {
+        return None;
+      }
+      data
+        .sym
+        .generated_after(m)
+        .then_some(ty)
+        .or_else(|| data.args.iter().find_map(|&ty| ty_escape_go(tys, cx, m, seen, ty)))
+    }
     TyData::Fn(data) => {
-      ty_escape(tys, cx, m, data.param).or_else(|| ty_escape(tys, cx, m, data.res))
+      if !seen.insert(ty) {
+        return None;
+      }
+      ty_escape_go(tys, cx, m, seen, data.param)
+        .or_else(|| ty_escape_go(tys, cx, m, seen, data.res))
     }
   }
 }

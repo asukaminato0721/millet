@@ -26,34 +26,50 @@ impl TyRealization {
 }
 
 pub(crate) fn get_env(tys: &mut Tys, subst: &TyRealization, env: &mut Env) {
-  for (_, env) in env.str_env.iter_mut() {
-    get_env(tys, subst, env);
-  }
-  for (_, ty_info) in env.ty_env.iter_mut() {
-    get_ty(tys, subst, &mut ty_info.ty_scheme.ty);
-    get_val_env(tys, subst, &mut ty_info.val_env);
-  }
-  get_val_env(tys, subst, &mut env.val_env);
+  let mut memo = FxHashMap::<Ty, Ty>::default();
+  get_env_go(tys, subst, &mut memo, env);
 }
 
-pub(crate) fn get_val_env(tys: &mut Tys, subst: &TyRealization, val_env: &mut ValEnv) {
+fn get_env_go(tys: &mut Tys, subst: &TyRealization, memo: &mut FxHashMap<Ty, Ty>, env: &mut Env) {
+  for (_, env) in env.str_env.iter_mut() {
+    get_env_go(tys, subst, memo, env);
+  }
+  for (_, ty_info) in env.ty_env.iter_mut() {
+    get_ty(tys, subst, memo, &mut ty_info.ty_scheme.ty);
+    get_val_env_go(tys, subst, memo, &mut ty_info.val_env);
+  }
+  get_val_env_go(tys, subst, memo, &mut env.val_env);
+}
+
+fn get_val_env_go(
+  tys: &mut Tys,
+  subst: &TyRealization,
+  memo: &mut FxHashMap<Ty, Ty>,
+  val_env: &mut ValEnv,
+) {
   for (_, val_info) in val_env.iter_mut() {
-    get_ty(tys, subst, &mut val_info.ty_scheme.ty);
+    get_ty(tys, subst, memo, &mut val_info.ty_scheme.ty);
   }
 }
 
 pub(crate) fn get_sym_val_env(tys: &mut Tys, subst: &TyRealization, val_env: &mut SymValEnv) {
+  let mut memo = FxHashMap::<Ty, Ty>::default();
   for (_, val_info) in val_env.iter_mut() {
-    get_ty(tys, subst, &mut val_info.ty_scheme.ty);
+    get_ty(tys, subst, &mut memo, &mut val_info.ty_scheme.ty);
   }
 }
 
-fn get_ty(tys: &mut Tys, subst: &TyRealization, ty: &mut Ty) {
-  match tys.data(*ty) {
+fn get_ty(tys: &mut Tys, subst: &TyRealization, memo: &mut FxHashMap<Ty, Ty>, ty: &mut Ty) {
+  let orig = *ty;
+  if let Some(&cached) = memo.get(&orig) {
+    *ty = cached;
+    return;
+  }
+  match tys.data(orig) {
     // interesting case
     TyData::Con(mut data) => {
       for ty in &mut data.args {
-        get_ty(tys, subst, ty);
+        get_ty(tys, subst, memo, ty);
       }
       match subst.0.get(&data.sym) {
         None => *ty = tys.con(data.args, data.sym),
@@ -68,20 +84,23 @@ fn get_ty(tys: &mut Tys, subst: &TyRealization, ty: &mut Ty) {
           }
         }
       }
+      memo.insert(orig, *ty);
     }
     // trivial base cases
     TyData::None | TyData::BoundVar(_) | TyData::UnsolvedMetaVar(_) | TyData::FixedVar(_) => {}
     // recursive cases
     TyData::Record(mut rows) => {
       for ty in rows.values_mut() {
-        get_ty(tys, subst, ty);
+        get_ty(tys, subst, memo, ty);
       }
       *ty = tys.record(rows);
+      memo.insert(orig, *ty);
     }
     TyData::Fn(mut data) => {
-      get_ty(tys, subst, &mut data.param);
-      get_ty(tys, subst, &mut data.res);
+      get_ty(tys, subst, memo, &mut data.param);
+      get_ty(tys, subst, memo, &mut data.res);
       *ty = tys.fun(data.param, data.res);
+      memo.insert(orig, *ty);
     }
   }
 }

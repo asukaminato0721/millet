@@ -473,7 +473,9 @@ fn get_spec_one(
     sml_hir::Spec::Val(ty_vars, val_descs) => {
       // @def(79)
       let mut cx = bs.as_cx();
+      st.syms_tys.tys.enter_level();
       let fixed = dec::add_fixed_ty_vars(st, spec.into(), &mut cx, TyVarSrc::Val, ty_vars);
+      st.syms_tys.tys.leave_level();
       for val_desc in val_descs {
         let ty = ty::get(st, &cx, ars, ty::Mode::Regular, val_desc.ty);
         let ty_scheme = generalize::get(&mut st.syms_tys.tys, fixed.clone(), ty)

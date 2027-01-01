@@ -1,7 +1,7 @@
 //! Checking whether type schemes are compatible with each other.
 
 use crate::{error::ErrorKind, st::St, unify::unify_no_emit};
-use sml_statics_types::ty::{BoundTyVars, Generalizable, Ty, TyScheme, TyVarKind, TyVarSrc};
+use sml_statics_types::ty::{BoundTyVars, Ty, TyScheme, TyVarKind, TyVarSrc};
 use sml_statics_types::util::{apply_bv, instantiate};
 
 type Result = std::result::Result<(), ErrorKind>;
@@ -62,7 +62,7 @@ fn generalizes_no_emit(
   general: &TyScheme,
   specific: &TyScheme,
 ) -> Result {
-  let general = instantiate(&mut st.tys, Generalizable::Always, general);
+  let general = instantiate(&mut st.tys, general);
   let subst = fixed_var_subst(st, &specific.bound_vars);
   let mut specific = specific.ty;
   apply_bv(&mut st.tys, &subst, &mut specific);

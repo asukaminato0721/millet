@@ -2,8 +2,8 @@
 
 use crate::overload;
 use crate::ty::{
-  BoundTyVar, BoundTyVarData, BoundTyVars, MetaTyVarData, MetaTyVarDisplayData, RecordData, Ty,
-  TyData, TyKind, TyScheme, TyVarKind, Tys, UnresolvedRecordMetaTyVar, UnsolvedMetaTyVarKind,
+  BoundTyVar, BoundTyVarData, BoundTyVars, MetaTyVarData, MetaTyVarDisplayData, Rank, RecordData,
+  Ty, TyKind, TyScheme, TyVarKind, Tys, UnresolvedRecordMetaTyVar, UnsolvedMetaTyVarKind,
 };
 use fast_hash::FxHashMap;
 use std::collections::BTreeMap;
@@ -42,17 +42,10 @@ impl FixedTyVars {
 ///
 /// Upon internal error.
 pub fn get(tys: &mut Tys, fixed: FixedTyVars, ty: Ty) -> Result<TyScheme> {
-  let mut meta = FxHashMap::<idx::Idx, Option<BoundTyVar>>::default();
-  // assigning 'ranks' to meta vars is all in service of allowing `meta` to be computed efficiently.
-  // if we did not, we would have to traverse a whole `Env` to know what ty vars are present in it,
-  // and subtract those vars from the vars in `ty`.
-  tys.unsolved_meta_vars(ty, &mut |mv, data| {
-    if tys.is_generalizable(data.rank) {
-      meta.insert(mv.idx, None);
-    }
-  });
-  let mut st = St { fixed, meta, bound: Vec::new(), tys };
-  let ty = go(&mut st, ty)?;
+  tys.force_delayed_adjustments();
+  let mut st =
+    St { fixed, meta: FxHashMap::default(), memo: FxHashMap::default(), bound: Vec::new(), tys };
+  let ty = go(&mut st, ty, true)?;
   Ok(TyScheme { bound_vars: st.bound, ty })
 }
 
@@ -69,6 +62,9 @@ pub fn get(tys: &mut Tys, fixed: FixedTyVars, ty: Ty) -> Result<TyScheme> {
 ///
 /// If it has a bug.
 pub fn get_fixed(tys: &mut Tys, mut fixed: FixedTyVars, ty: Ty) -> TyScheme {
+  if fixed.0.is_empty() {
+    return TyScheme { bound_vars: Vec::new(), ty };
+  }
   let mut bound = Vec::<BoundTyVarData>::with_capacity(fixed.0.len());
   for (&fv, bv) in &mut fixed.0 {
     assert!(bv.is_none());
@@ -76,32 +72,43 @@ pub fn get_fixed(tys: &mut Tys, mut fixed: FixedTyVars, ty: Ty) -> TyScheme {
     let new_bv = BoundTyVar::add_to_binder(&mut bound, |_| BoundTyVarData::Named(ty_var));
     *bv = Some(new_bv);
   }
-  let mut st = St { fixed, meta: FxHashMap::default(), bound, tys };
-  let ty = go(&mut st, ty).expect("should be no meta vars at all, much less record ones");
+  let mut st = St { fixed, meta: FxHashMap::default(), memo: FxHashMap::default(), bound, tys };
+  let ty = go(&mut st, ty, false).expect("should be no meta vars at all, much less record ones");
   assert!(st.meta.is_empty(), "should be no meta vars");
   TyScheme { bound_vars: st.bound, ty }
 }
 
 struct St<'a> {
   fixed: FixedTyVars,
-  meta: FxHashMap<idx::Idx, Option<BoundTyVar>>,
+  meta: FxHashMap<idx::Idx, BoundTyVar>,
+  memo: FxHashMap<Ty, Ty>,
   bound: BoundTyVars,
   tys: &'a mut Tys,
 }
 
-fn go(st: &mut St<'_>, ty: Ty) -> Result<Ty> {
-  let (ty, data) = st.tys.canonicalize(ty);
-  match data {
+fn go(st: &mut St<'_>, ty: Ty, check_levels: bool) -> Result<Ty> {
+  let ty = st.tys.repr(ty);
+  match ty.kind {
+    // trivial base cases
+    TyKind::None => Ok(Ty::NONE),
+    TyKind::BoundVar => unreachable!("bound vars should be instantiated"),
     // interesting cases
-    TyData::UnsolvedMetaVar(umv) => match st.meta.get_mut(&ty.idx) {
-      None => Ok(ty),
-      Some(&mut Some(bv)) => Ok(Ty::bound_var(bv)),
-      Some(bv @ None) => match umv.kind {
-        UnsolvedMetaTyVarKind::Kind(kind) => match kind {
+    TyKind::MetaVar => {
+      let MetaTyVarData::Unsolved(umv) = &st.tys.meta_var_data[ty.idx.to_usize()] else {
+        unreachable!("repr returned solved meta var");
+      };
+      if !check_levels || !st.tys.is_generalizable(umv.rank) {
+        return Ok(ty);
+      }
+      if let Some(&bv) = st.meta.get(&ty.idx) {
+        return Ok(Ty::bound_var(bv));
+      }
+      match &umv.kind {
+        UnsolvedMetaTyVarKind::Kind(kind) => match *kind {
           TyVarKind::Regular | TyVarKind::Equality => {
-            let new_bv = BoundTyVar::add_to_binder(&mut st.bound, |_| BoundTyVarData::Kind(kind));
+            let new_bv = BoundTyVar::add_to_binder(&mut st.bound, |_| BoundTyVarData::Kind(*kind));
             st.tys.unsolved_meta_var(ty).display = MetaTyVarDisplayData::Generalized(new_bv);
-            *bv = Some(new_bv);
+            st.meta.insert(ty.idx, new_bv);
             Ok(Ty::bound_var(new_bv))
           }
           TyVarKind::Overloaded(ov) => {
@@ -122,36 +129,94 @@ fn go(st: &mut St<'_>, ty: Ty) -> Result<Ty> {
           }
         },
         // it is a user error if these haven't been solved by now.
-        UnsolvedMetaTyVarKind::UnresolvedRecord(ur_mv) => Err(ur_mv),
-      },
-    },
-    TyData::FixedVar(fv) => match st.fixed.0.get_mut(&ty.idx) {
+        UnsolvedMetaTyVarKind::UnresolvedRecord(ur_mv) => Err(ur_mv.clone()),
+      }
+    }
+    TyKind::FixedVar => match st.fixed.0.get_mut(&ty.idx) {
       None => Ok(ty),
       Some(&mut Some(bv)) => Ok(Ty::bound_var(bv)),
       Some(bv @ None) => {
+        let fv = &st.tys.fixed_var_data[ty.idx.to_usize()];
         let kind = if fv.ty_var.is_equality() { TyVarKind::Equality } else { TyVarKind::Regular };
         let new_bv = BoundTyVar::add_to_binder(&mut st.bound, |_| BoundTyVarData::Kind(kind));
         *bv = Some(new_bv);
         Ok(Ty::bound_var(new_bv))
       }
     },
-    // trivial base cases
-    TyData::BoundVar(_) => unreachable!("bound vars should be instantiated"),
-    TyData::None => Ok(Ty::NONE),
     // recursive cases
-    TyData::Record(rows) => {
-      let rows =
-        rows.into_iter().map(|(lab, ty)| Ok((lab, go(st, ty)?))).collect::<Result<RecordData>>()?;
-      Ok(st.tys.record(rows))
-    }
-    TyData::Con(data) => {
-      let args = data.args.into_iter().map(|ty| go(st, ty)).collect::<Result<Vec<_>>>()?;
-      Ok(st.tys.con(args, data.sym))
-    }
-    TyData::Fn(data) => {
-      let param = go(st, data.param)?;
-      let res = go(st, data.res)?;
-      Ok(st.tys.fun(param, res))
+    TyKind::Record | TyKind::Con | TyKind::Fn => {
+      let meta = st.tys.composite_meta(ty);
+      if check_levels {
+        if !st.tys.is_generalizable(meta.level_new) {
+          return Ok(ty);
+        }
+      } else if meta.level_old == Rank::CLOSED {
+        return Ok(ty);
+      }
+      if let Some(&res) = st.memo.get(&ty) {
+        return Ok(res);
+      }
+      let res = match ty.kind {
+        TyKind::Record => {
+          let rows = st.tys.record.get_data(ty.idx).clone();
+          let mut changed = false;
+          let mut new_rows = RecordData::new();
+          for (lab, child) in rows {
+            let new_child = go(st, child, check_levels)?;
+            if new_child != child {
+              changed = true;
+            }
+            new_rows.insert(lab, new_child);
+          }
+          if changed {
+            st.tys.record(new_rows)
+          } else {
+            if check_levels {
+              st.tys.tighten_composite_level(ty);
+            }
+            ty
+          }
+        }
+        TyKind::Con => {
+          let sym = st.tys.con.get_data(ty.idx).sym;
+          let len = st.tys.con.get_data(ty.idx).args.len();
+          let mut changed = false;
+          let mut new_args = Vec::with_capacity(len);
+          for i in 0..len {
+            let child = st.tys.con.get_data(ty.idx).args[i];
+            let new_child = go(st, child, check_levels)?;
+            if new_child != child {
+              changed = true;
+            }
+            new_args.push(new_child);
+          }
+          if changed {
+            st.tys.con(new_args, sym)
+          } else {
+            if check_levels {
+              st.tys.tighten_composite_level(ty);
+            }
+            ty
+          }
+        }
+        TyKind::Fn => {
+          let data = st.tys.fn_.get_data(ty.idx);
+          let (param, res) = (data.param, data.res);
+          let new_param = go(st, param, check_levels)?;
+          let new_res = go(st, res, check_levels)?;
+          if new_param != param || new_res != res {
+            st.tys.fun(new_param, new_res)
+          } else {
+            if check_levels {
+              st.tys.tighten_composite_level(ty);
+            }
+            ty
+          }
+        }
+        _ => unreachable!(),
+      };
+      st.memo.insert(ty, res);
+      Ok(res)
     }
   }
 }
