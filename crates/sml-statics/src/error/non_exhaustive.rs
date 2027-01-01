@@ -3,7 +3,10 @@
 use crate::pat_match::{Con, Lang, Pat, VariantName};
 use fmt_util::{comma_seq, sep_seq};
 use pattern_match::{ConPat, RawPat};
-use sml_statics_types::{display::Backticks, sym::Syms};
+use sml_statics_types::{
+  display::Backticks,
+  sym::{Sym, Syms},
+};
 use std::fmt;
 
 pub(crate) fn get(
@@ -97,7 +100,15 @@ impl fmt::Display for ConPatDisplay<'_> {
           f.write_str("}")?;
         }
       }
-      Con::Variant(_, name) => {
+      Con::Variant(sym, name) => {
+        if *sym == Sym::SUSP
+          && let [inner] = args
+          && let RawPat::Con(inner_con) = &inner.raw
+          && let Con::Variant(inner_sym, VariantName::Name(_)) = &inner_con.con
+          && self.syms.get(*inner_sym).is_some_and(|x| x.lazy)
+        {
+          return ConPatDisplay { pat: inner_con, syms: self.syms, prec: self.prec }.fmt(f);
+        }
         let name = match name {
           VariantName::Name(name) => name.as_str(),
           VariantName::Exn(exn) => self.syms.get_exn(*exn).path.last().as_str(),

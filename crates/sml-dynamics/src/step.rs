@@ -18,7 +18,7 @@ pub(crate) fn step(st: &mut St, cx: Cx<'_>, s: Step) -> (Step, bool) {
       sml_hir::Exp::Hole => unreachable!("exp hole"),
       sml_hir::Exp::SCon(scon) => (Step::Val(Val::SCon(scon.clone())), false),
       sml_hir::Exp::Path(path) => match cx.exp[exp] {
-        IdStatus::Con => {
+        IdStatus::Con | IdStatus::LazyCon => {
           (Step::Val(Val::Con(Con::empty(path.last().clone(), ConKind::Dat))), false)
         }
         IdStatus::Exn(except) => {
@@ -73,7 +73,7 @@ pub(crate) fn step(st: &mut St, cx: Cx<'_>, s: Step) -> (Step, bool) {
           Closure { env: st.env.clone(), this: FxHashSet::default(), matcher: matcher.clone() };
         (Step::Val(Val::Closure(clos)), false)
       }
-      sml_hir::Exp::Typed(exp, _, _) => (Step::exp(*exp), false),
+      sml_hir::Exp::Typed(exp, _, _) | sml_hir::Exp::Lazy(exp) => (Step::exp(*exp), false),
       sml_hir::Exp::Vector(es) => {
         let mut es = es.clone();
         es.reverse();

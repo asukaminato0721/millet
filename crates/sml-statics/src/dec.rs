@@ -7,8 +7,8 @@ use crate::{config::Cfg, exp, pat, pat_match::Pat, st::St, ty, unify::unify};
 use fast_hash::{FxHashMap, FxHashSet};
 use sml_statics_types::env::{Cx, Env};
 use sml_statics_types::info::{IdStatus, TyEnv, TyInfo, ValEnv, ValInfo};
-use sml_statics_types::sym::{Equality, StartedSym, SymValEnv};
-use sml_statics_types::ty::{Generalizable, Ty, TyData, TyScheme, TyVarSrc};
+use sml_statics_types::sym::{Equality, StartedSym, Sym, SymValEnv};
+use sml_statics_types::ty::{Generalizable, Ty, TyData, TyScheme, TyVarKind, TyVarSrc};
 use sml_statics_types::{equality, generalize, item::Item};
 
 pub(crate) fn get(
@@ -74,6 +74,11 @@ fn get_one(
         let (pm_pat, want) =
           get_pat_and_src_exp(st, pat_cfg, &cx, ars, &mut ve, val_bind, &mut src_exp);
         let got = exp::get_and_check_ty_escape(st, exp_cfg, &cx, marker, ars, val_bind.exp);
+        if val_bind.lazy {
+          let inner = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+          let susp = st.syms_tys.tys.con(vec![inner], Sym::SUSP);
+          unify(st, val_bind.exp.map_or(dec.into(), Into::into), susp, got);
+        }
         unify(st, dec.into(), want, got);
         st.insert_bind(val_bind.pat.map_or(sml_hir::Idx::from(dec), Into::into), pm_pat, want);
       }
@@ -98,13 +103,18 @@ fn get_one(
       // check each recursive expression with all of the recursive bindings in scope.
       for (val_bind, (pm_pat, want)) in val_binds[idx..].iter().zip(got_pats) {
         // @def(26)
-        if !maybe_fn(&ars.exp, val_bind.exp) {
+        if !val_bind.lazy && !maybe_fn(&ars.exp, val_bind.exp) {
           st.err(dec, ErrorKind::ValRecExpNotFn);
         }
         let got = exp::get_and_check_ty_escape(st, exp_cfg, &cx, marker, ars, val_bind.exp);
         // if it's recursive, it might be referencing itself in the `fn`, so don't lint this.
         if let Some(e) = val_bind.exp {
           st.mark_eta_reduce_unable(e);
+        }
+        if val_bind.lazy {
+          let inner = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+          let susp = st.syms_tys.tys.con(vec![inner], Sym::SUSP);
+          unify(st, val_bind.exp.map_or(dec.into(), Into::into), susp, got);
         }
         unify(st, dec.into(), want, got);
         st.insert_bind(dec.into(), pm_pat, want);
@@ -310,7 +320,9 @@ fn get_ty_binds(
 struct Datatype {
   started: StartedSym,
   fixed: generalize::FixedTyVars,
+  strict_ty: Ty,
   out_ty: Ty,
+  strict_ty_scheme: TyScheme,
   ty_scheme: TyScheme,
 }
 
@@ -329,7 +341,12 @@ pub(crate) fn get_dat_binds(
   // do a first pass through the datatypes to allow for recursive reference, and to put them in
   // scope for the types.
   for dat_bind in dat_binds {
-    let started = st.syms_tys.syms.start(st.mk_path(dat_bind.name.clone()));
+    let sym_name = if dat_bind.lazy {
+      str_util::Name::new(format!("{}!", dat_bind.name))
+    } else {
+      dat_bind.name.clone()
+    };
+    let started = st.syms_tys.syms.start(st.mk_path(sym_name));
     // just create the fixed ty vars, do not bring them into the scope of the cx yet.
     let mut fixed = generalize::FixedTyVars::default();
     for ty_var in &dat_bind.ty_vars {
@@ -337,9 +354,16 @@ pub(crate) fn get_dat_binds(
       fixed.push(fv);
     }
     let out_args: Vec<_> = fixed.iter().collect();
-    let out_ty = st.syms_tys.tys.con(out_args, started.sym());
-    // just `get` would also work, because `out_ty` mentions every fixed var.
-    let ty_scheme = generalize::get_fixed(&mut st.syms_tys.tys, fixed.clone(), out_ty);
+    let strict_ty = st.syms_tys.tys.con(out_args, started.sym());
+    let out_ty =
+      if dat_bind.lazy { st.syms_tys.tys.con(vec![strict_ty], Sym::SUSP) } else { strict_ty };
+    // just `get` would also work, because `strict_ty` mentions every fixed var.
+    let strict_ty_scheme = generalize::get_fixed(&mut st.syms_tys.tys, fixed.clone(), strict_ty);
+    let ty_scheme = if dat_bind.lazy {
+      generalize::get_fixed(&mut st.syms_tys.tys, fixed.clone(), out_ty)
+    } else {
+      strict_ty_scheme.clone()
+    };
     let ty_info = TyInfo {
       ty_scheme: ty_scheme.clone(),
       val_env: ValEnv::default(),
@@ -349,7 +373,7 @@ pub(crate) fn get_dat_binds(
     if let Some(e) = ins_no_dupe(&mut fake_ty_env, dat_bind.name.clone(), ty_info, Item::Ty) {
       st.err(idx, e);
     }
-    datatypes.push(Datatype { started, fixed, out_ty, ty_scheme });
+    datatypes.push(Datatype { started, fixed, strict_ty, out_ty, strict_ty_scheme, ty_scheme });
   }
   // bring all the datatypes into scope.
   cx.env.ty_env.append(&mut fake_ty_env.clone());
@@ -384,47 +408,78 @@ pub(crate) fn get_dat_binds(
         st.err(idx, e);
       }
     }
-    let mut val_env = SymValEnv::default();
+    let mut strict_val_env = SymValEnv::default();
+    let mut out_val_env = ValEnv::default();
+    let id_status = if dat_bind.lazy { IdStatus::LazyCon } else { IdStatus::Con };
     // @def(29), @def(82)
     for con_bind in &dat_bind.cons {
-      let mut ty = datatype.out_ty;
+      let mut strict_ty = datatype.strict_ty;
+      let mut out_ty = datatype.out_ty;
       if let Some(of_ty) = con_bind.ty {
         let param = ty::get(st, &cx, ars, ty::Mode::TyRhs, of_ty);
-        ty = st.syms_tys.tys.fun(param, ty);
+        strict_ty = st.syms_tys.tys.fun(param, strict_ty);
+        out_ty = st.syms_tys.tys.fun(param, out_ty);
       }
       // just `get` would also work, because `ty_scheme` contains `out_ty`, which mentions every
       // fixed var.
-      let ty_scheme = generalize::get_fixed(&mut st.syms_tys.tys, datatype.fixed.clone(), ty);
-      let vi = ValInfo {
-        ty_scheme,
-        id_status: IdStatus::Con,
+      let strict_ty_scheme =
+        generalize::get_fixed(&mut st.syms_tys.tys, datatype.fixed.clone(), strict_ty);
+      let out_ty_scheme = if dat_bind.lazy {
+        generalize::get_fixed(&mut st.syms_tys.tys, datatype.fixed.clone(), out_ty)
+      } else {
+        strict_ty_scheme.clone()
+      };
+      let strict_vi = ValInfo {
+        ty_scheme: strict_ty_scheme,
+        id_status,
+        defs: st.def(idx).into_iter().collect(),
+        disallow: None,
+      };
+      let out_vi = ValInfo {
+        ty_scheme: out_ty_scheme,
+        id_status,
         defs: st.def(idx).into_iter().collect(),
         disallow: None,
       };
       let e = check_name(&con_bind.name).or_else(|| {
-        (!val_env.insert(con_bind.name.clone(), vi))
+        (!strict_val_env.insert(con_bind.name.clone(), strict_vi))
           .then(|| ErrorKind::Duplicate(Item::Val, con_bind.name.clone()))
       });
       if let Some(e) = e {
         st.err(idx, e);
+      } else {
+        out_val_env.insert(con_bind.name.clone(), out_vi);
       }
     }
     // NOTE: no checking for duplicates here
-    big_val_env.append(&mut val_env.clone().into());
-    let ty_info =
-      TyInfo { ty_scheme: datatype.ty_scheme, val_env, defs: st.def(idx), disallow: None };
-    let ty_info_dve = ty_info.clone().with_default_val_env_type();
+    big_val_env.append(&mut out_val_env.clone());
+    let sym_ty_info = TyInfo {
+      ty_scheme: datatype.strict_ty_scheme,
+      val_env: strict_val_env,
+      defs: st.def(idx),
+      disallow: None,
+    };
+    let out_ty_info = TyInfo {
+      ty_scheme: datatype.ty_scheme,
+      val_env: out_val_env,
+      defs: st.def(idx),
+      disallow: None,
+    };
     let equality = if st.info.mode.is_path_order() {
       Ok(())
     } else {
-      equality::get_ty_info(&st.syms_tys.syms, &mut st.syms_tys.tys, ty_info_dve.clone())
+      equality::get_ty_info(
+        &st.syms_tys.syms,
+        &mut st.syms_tys.tys,
+        sym_ty_info.clone().with_default_val_env_type(),
+      )
     };
     let equality = match equality {
       Ok(()) => Equality::Sometimes,
       Err(_) => Equality::Never,
     };
-    st.syms_tys.syms.finish(datatype.started, ty_info, equality);
-    ty_env.insert(dat_bind.name.clone(), ty_info_dve);
+    st.syms_tys.syms.finish_lazy(datatype.started, sym_ty_info, equality, dat_bind.lazy);
+    ty_env.insert(dat_bind.name.clone(), out_ty_info);
     for ty_var in &dat_bind.ty_vars {
       cx.fixed.remove(ty_var);
     }
@@ -441,7 +496,8 @@ fn expansive(cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::ExpIdx) -> bool {
     sml_hir::Exp::Let(_, _)
     | sml_hir::Exp::Raise(_)
     | sml_hir::Exp::Handle(_, _)
-    | sml_hir::Exp::Vector(_) => true,
+    | sml_hir::Exp::Vector(_)
+    | sml_hir::Exp::Lazy(_) => true,
     sml_hir::Exp::Record(rows, _) => rows.iter().any(|&(_, exp)| expansive(cx, ars, exp)),
     sml_hir::Exp::App(func, argument) => {
       !constructor(cx, ars, *func) || expansive(cx, ars, *argument)
@@ -460,6 +516,7 @@ fn constructor(cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::ExpIdx) -> bool {
     | sml_hir::Exp::Raise(_)
     | sml_hir::Exp::Fn(_, _)
     | sml_hir::Exp::Vector(_)
+    | sml_hir::Exp::Lazy(_)
     | sml_hir::Exp::Record(_, _) => false,
     sml_hir::Exp::Typed(exp, _, _) => constructor(cx, ars, *exp),
     sml_hir::Exp::Path(path) => {
@@ -468,7 +525,8 @@ fn constructor(cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::ExpIdx) -> bool {
       }
       let val_info =
         get_env_raw(&cx.env, path.prefix()).ok().and_then(|env| env.val_env.get(path.last()));
-      val_info.is_none_or(|x| matches!(x.id_status, IdStatus::Con | IdStatus::Exn(_)))
+      val_info
+        .is_none_or(|x| matches!(x.id_status, IdStatus::Con | IdStatus::LazyCon | IdStatus::Exn(_)))
     }
   }
 }
@@ -508,7 +566,8 @@ fn maybe_fn(ar: &sml_hir::ExpArena, exp: sml_hir::ExpIdx) -> bool {
     | sml_hir::Exp::App(_, _)
     | sml_hir::Exp::Handle(_, _)
     | sml_hir::Exp::Raise(_)
-    | sml_hir::Exp::Vector(_) => false,
+    | sml_hir::Exp::Vector(_)
+    | sml_hir::Exp::Lazy(_) => false,
     sml_hir::Exp::Typed(exp, _, _) => maybe_fn(ar, *exp),
   }
 }

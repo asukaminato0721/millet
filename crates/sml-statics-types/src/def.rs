@@ -76,6 +76,8 @@ pub enum Primitive {
   Neq,
   Use,
   Vector,
+  SuspTy,
+  Dollar,
 }
 
 impl Primitive {
@@ -113,6 +115,8 @@ impl Primitive {
       Self::Neq => "<>",
       Self::Use => "use",
       Self::Vector => "vector",
+      Self::SuspTy => "susp",
+      Self::Dollar => "$",
     }
   }
 }
@@ -178,6 +182,8 @@ impl std::str::FromStr for Primitive {
       "val op <>" => Self::Neq,
       "val use" => Self::Use,
       "type 'a vector" => Self::Vector,
+      "type 'a susp" => Self::SuspTy,
+      "val $" => Self::Dollar,
       // @primitives(end)
       _ => return Err(s.to_owned()),
     };

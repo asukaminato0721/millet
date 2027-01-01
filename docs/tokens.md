@@ -520,6 +520,20 @@ Compare with:
 - `fn`, which begins a function expression, aka a lambda.
 - `functor`, which defines a functor, aka a structure-level function.
 
+## `lazy`
+
+Mark a `datatype`, `val`, `val rec`, or `fun` declaration as lazy.
+
+Only allowed when SML/NJ laziness is enabled (`language.sml-nj.lazy = true` in `millet.toml`).
+
+<!-- @config language.sml-nj.lazy = true -->
+
+```sml
+datatype lazy 'a stream = Nil | Cons of 'a * 'a stream
+val rec lazy zeros = Cons (0, zeros)
+fun lazy from n = Cons (n, from (n + 1))
+```
+
 ## `let`
 
 Begin a let expression.

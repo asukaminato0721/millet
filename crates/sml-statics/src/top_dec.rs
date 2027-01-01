@@ -407,21 +407,22 @@ fn get_sig_exp(
 }
 
 fn gen_fresh_syms(st: &mut St<'_>, subst: &mut realize::TyRealization, ty_names: &TyNameSet) {
-  let mut ac = Vec::<(StartedSym, SymTyInfo, Equality)>::new();
+  let mut ac = Vec::<(StartedSym, SymTyInfo, Equality, bool)>::new();
   for &sym in ty_names {
     let sym_info = st.syms_tys.syms.get(sym).unwrap();
     let mut ty_info = sym_info.ty_info.clone();
     let equality = sym_info.equality;
+    let lazy = sym_info.lazy;
     let started = st.syms_tys.syms.start(st.mk_path(sym_info.path.last().clone()));
     let bound_vars = ty_info.ty_scheme.bound_vars.clone();
     let ty_scheme = n_ary_con(&mut st.syms_tys.tys, bound_vars, started.sym());
     ty_info.ty_scheme = ty_scheme.clone();
-    ac.push((started, ty_info, equality));
+    ac.push((started, ty_info, equality, lazy));
     subst.insert(sym, ty_scheme);
   }
-  for (started, mut ty_info, equality) in ac {
+  for (started, mut ty_info, equality, lazy) in ac {
     realize::get_sym_val_env(&mut st.syms_tys.tys, subst, &mut ty_info.val_env);
-    st.syms_tys.syms.finish(started, ty_info, equality);
+    st.syms_tys.syms.finish_lazy(started, ty_info, equality, lazy);
   }
 }
 

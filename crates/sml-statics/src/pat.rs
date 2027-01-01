@@ -123,12 +123,13 @@ fn get_(
       if let Mode::Dynamics = st.info.mode {
         assert!(st.pat_id_statuses.insert(pat_idx, val_info.id_status).is_none());
       }
+      let is_lazy_con = matches!(val_info.id_status, IdStatus::LazyCon);
       let variant_name = match val_info.id_status {
         IdStatus::Val => {
           st.err(pat_idx, ErrorKind::PatValIdStatus);
           VariantName::Name(path.last().clone())
         }
-        IdStatus::Con => VariantName::Name(path.last().clone()),
+        IdStatus::Con | IdStatus::LazyCon => VariantName::Name(path.last().clone()),
         IdStatus::Exn(exn) => VariantName::Exn(exn),
       };
       let ty = instantiate(&mut st.syms_tys.tys, cfg.gz, &val_info.ty_scheme);
@@ -180,7 +181,26 @@ fn get_(
         // should have already errored
         _ => return None,
       };
-      let pat = Pat::con(Con::Variant(sym, variant_name), arguments, pat);
+      let pat = if is_lazy_con {
+        let inner_sym = match st.syms_tys.tys.data(ty) {
+          TyData::Con(data) if data.sym == Sym::SUSP => match data.args.as_slice() {
+            &[inner] => match st.syms_tys.tys.data(inner) {
+              TyData::Con(inner_data) => inner_data.sym,
+              _ => return None,
+            },
+            _ => return None,
+          },
+          _ => return None,
+        };
+        let inner = Pat::con(Con::Variant(inner_sym, variant_name), arguments, pat);
+        Pat::con(
+          Con::Variant(Sym::SUSP, VariantName::Name(str_util::Name::new("$"))),
+          vec![inner],
+          pat,
+        )
+      } else {
+        Pat::con(Con::Variant(sym, variant_name), arguments, pat)
+      };
       (pat, ty)
     }
     // @def(36)

@@ -9,7 +9,9 @@ pub(crate) fn get(ac: &mut ValEnv, cx: Cx<'_>, pat: sml_hir::PatIdx, val: &Val) 
   match (&cx.ars.pat[pat], val) {
     (sml_hir::Pat::Wild, _) => true,
     (sml_hir::Pat::Con(path, pat_arg), _) => match &cx.pat[pat] {
-      IdStatus::Con => get_con(ac, cx, path.last(), ConKind::Dat, *pat_arg, val),
+      IdStatus::Con | IdStatus::LazyCon => {
+        get_con(ac, cx, path.last(), ConKind::Dat, *pat_arg, val)
+      }
       IdStatus::Exn(exn) => get_con(ac, cx, path.last(), ConKind::Exn(*exn), *pat_arg, val),
       IdStatus::Val => {
         assert_eq!(path.prefix(), []);

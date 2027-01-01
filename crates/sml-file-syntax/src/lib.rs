@@ -1,5 +1,7 @@
 //! See [`SourceFileSyntax`].
 
+pub use sml_lex::Cfg as LexCfg;
+
 /// A source file analyzed at the purely syntactic level.
 #[derive(Debug)]
 pub struct SourceFileSyntax {
@@ -24,8 +26,11 @@ impl SourceFileSyntax {
     contents: &str,
   ) -> Self {
     elapsed::log("SourceFileSyntax::new", || {
-      let (lex_errors, parse) =
-        Self::lex_and_parse(fix_env, contents, lang.successor_ml.num_underscore);
+      let lex_cfg = sml_lex::Cfg {
+        num_underscore: lang.successor_ml.num_underscore,
+        lazy_kw: lang.sml_nj.lazy,
+      };
+      let (lex_errors, parse) = Self::lex_and_parse(fix_env, contents, lex_cfg);
       let mut lower = sml_hir_lower::get(lang, kind, &parse.root);
       sml_ty_var_scope::get(&mut lower.arenas, &lower.root);
       Self { pos_db: text_pos::PositionDb::new(contents), lex_errors, parse, lower, kind }
@@ -36,9 +41,9 @@ impl SourceFileSyntax {
   pub fn lex_and_parse(
     fix_env: &mut sml_fixity::Env,
     contents: &str,
-    num_underscore: bool,
+    lex_cfg: sml_lex::Cfg,
   ) -> (Vec<sml_lex::Error>, sml_parse::Parse) {
-    let lexed = sml_lex::get(contents, num_underscore);
+    let lexed = sml_lex::get(contents, lex_cfg);
     let parse = sml_parse::get(&lexed.tokens, fix_env);
     (lexed.errors, parse)
   }

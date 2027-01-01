@@ -49,6 +49,7 @@ fn get_top_dec_one(st: &mut St<'_>, top_dec: ast::DecOne) -> sml_hir::StrDecIdx 
       }
       let bind = sml_hir::ValBind {
         rec: false,
+        lazy: false,
         // the pat should technically be the variable pattern `it`, but allowing that would
         // require threading through the state of "are we actually allowed to re-bind the special
         // `it` variable", which is possible but annoying.
@@ -215,7 +216,7 @@ fn get_str_dec_one(st: &mut St<'_>, str_dec: ast::DecOne) -> sml_hir::StrDecIdx 
           }
         })
         .chain(default_import)
-        .map(|pat| sml_hir::ValBind { rec: false, pat: Some(pat), exp: None })
+        .map(|pat| sml_hir::ValBind { rec: false, lazy: false, pat: Some(pat), exp: None })
         .collect();
       let dec = st.dec(sml_hir::Dec::Val(Vec::new(), binds, sml_hir::ValFlavor::EsImport), ptr);
       sml_hir::StrDec::Dec(vec![dec])
@@ -340,6 +341,9 @@ fn get_spec_one(st: &mut St<'_>, dec: Option<ast::DecOne>) -> Vec<sml_hir::SpecI
         }
         if let Some(rec_kw) = val_bind.rec_kw() {
           st.err_tok(&rec_kw, ErrorKind::NonSpecDecSyntax);
+        }
+        if let Some(lazy_kw) = val_bind.lazy_kw() {
+          st.err_tok(&lazy_kw, ErrorKind::NonSpecDecSyntax);
         }
         match val_bind.pat()? {
           ast::Pat::TypedPat(ty_pat) => match ty_pat.pat()? {
@@ -566,6 +570,7 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
         }
         sml_hir::ValBind {
           rec: val_bind.rec_kw().is_some(),
+          lazy: val_bind.lazy_kw().is_some(),
           pat: pat::get(st, None, val_bind.pat()),
           exp: exp::get(st, exp),
         }
@@ -669,7 +674,11 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
           };
           let flavor = sml_hir::FnFlavor::FunCase { tuple: num_pats.is_some_and(|x| x != 1) };
           let case = exp::case(st, head, arms, ptr, flavor);
-          arg_names.into_iter().rev().fold(st.exp(case, ptr), |body, name| {
+          let mut body = st.exp(case, ptr);
+          if fun_bind.lazy_kw().is_some() {
+            body = st.exp(sml_hir::Exp::Lazy(body), ptr);
+          }
+          arg_names.into_iter().rev().fold(body, |body, name| {
             let pat = st.pat(pat::name(name.as_str()), ptr);
             let arm = sml_hir::Arm { pat, exp: body };
             st.exp(sml_hir::Exp::Fn(vec![arm], sml_hir::FnFlavor::FunArg), ptr)
@@ -677,6 +686,7 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
         };
         sml_hir::ValBind {
           rec: true,
+          lazy: false,
           pat: name.and_then(|name| st.pat(pat::name(name.text()), ptr)),
           exp,
         }
@@ -795,6 +805,7 @@ fn get_one(st: &mut St<'_>, dec: ast::DecOne) -> Option<sml_hir::DecIdx> {
       }
       let bind = sml_hir::ValBind {
         rec: false,
+        lazy: false,
         pat: st.pat(pat::tuple([]), ptr),
         exp: exp::get(st, inner.exp()),
       };
@@ -843,6 +854,7 @@ where
       }
     };
     Some(sml_hir::DatBind {
+      lazy: dat_bind.lazy_kw().is_some(),
       ty_vars: ty::var_seq(st, dat_bind.ty_var_seq()),
       name: get_name(dat_bind.name())?,
       cons,

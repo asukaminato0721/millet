@@ -20,4 +20,6 @@ pub struct Language {
   pub successor_ml: file::SuccessorMl,
   /// Configuration for Lunar ML features.
   pub lunar_ml: file::LunarMl,
+  /// Configuration for SML/NJ features.
+  pub sml_nj: file::SmlNj,
 }

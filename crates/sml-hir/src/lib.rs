@@ -206,6 +206,7 @@ pub enum Exp {
   Fn(Vec<Arm>, FnFlavor),
   Typed(ExpIdx, TyIdx, TypedFlavor),
   Vector(Vec<ExpIdx>),
+  Lazy(ExpIdx),
 }
 
 #[derive(Debug)]
@@ -271,6 +272,7 @@ pub enum Dec {
 #[derive(Debug, Clone, Copy)]
 pub struct ValBind {
   pub rec: bool,
+  pub lazy: bool,
   pub pat: PatIdx,
   pub exp: ExpIdx,
 }
@@ -302,6 +304,7 @@ pub struct TyBind {
 
 #[derive(Debug)]
 pub struct DatBind {
+  pub lazy: bool,
   pub ty_vars: Vec<TyVar>,
   pub name: Name,
   pub cons: Vec<ConBind>,

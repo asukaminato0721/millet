@@ -158,6 +158,9 @@ fn get_dec_one(st: &mut St, cfg: Cfg, dec: ast::DecOne) -> Res {
         if val_bind.rec_kw().is_some() {
           st.write("rec ");
         }
+        if val_bind.lazy_kw().is_some() {
+          st.write("lazy ");
+        }
         get_pat(st, val_bind.pat()?)?;
         if let Some(eq_exp) = val_bind.eq_exp() {
           st.write(" =");
@@ -170,6 +173,9 @@ fn get_dec_one(st: &mut St, cfg: Cfg, dec: ast::DecOne) -> Res {
       st.write("fun ");
       ty_var_seq(st, dec.ty_var_seq())?;
       sep_with_lines(st, cfg, "and ", dec.fun_binds(), |st, fun_bind| {
+        if fun_bind.lazy_kw().is_some() {
+          st.write("lazy ");
+        }
         sep_with_lines(st, cfg.indented(), "| ", fun_bind.fun_bind_cases(), |st, fun_bind_case| {
           match fun_bind_case.fun_bind_case_head()? {
             ast::FunBindCaseHead::PrefixFunBindCaseHead(head) => {
@@ -371,6 +377,9 @@ where
   I: Iterator<Item = ast::DatBind>,
 {
   sep_with_lines(st, cfg, "and ", iter, |st, dat_bind| {
+    if dat_bind.lazy_kw().is_some() {
+      st.write("lazy ");
+    }
     ty_var_seq(st, dat_bind.ty_var_seq())?;
     st.write(dat_bind.name()?.text());
     let eq_con_binds = dat_bind.eq_con_binds()?;

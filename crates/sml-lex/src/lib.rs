@@ -98,19 +98,28 @@ impl Error {
   }
 }
 
+/// Configuration for lexing.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Cfg {
+  /// Whether underscores in number literals are allowed.
+  pub num_underscore: bool,
+  /// Whether `lazy` is lexed as a keyword.
+  pub lazy_kw: bool,
+}
+
 /// Returns a [`Lex`] of the input.
 ///
 /// # Panics
 ///
 /// If the lexer failed to advance (an internal error).
 #[must_use]
-pub fn get(s: &str, num_underscore: bool) -> Lex<'_> {
+pub fn get(s: &str, cfg: Cfg) -> Lex<'_> {
   let bs = s.as_bytes();
   let mut tokens = Vec::new();
   let mut st = St::default();
   while st.i < bs.len() {
     let start = st.i;
-    let kind = go(&mut st, bs, num_underscore);
+    let kind = go(&mut st, bs, cfg);
     assert!(start < st.i, "lexer failed to advance");
     let text = std::str::from_utf8(&bs[start..st.i]).expect("should get utf-8");
     tokens.push(Token { kind, text });
@@ -129,7 +138,7 @@ struct St {
 /// this returns `sk` and updates `st.i` to `end` such that `bs[start..end]` is a `str` and `sk` is
 /// the kind for that `str`.
 #[allow(clippy::too_many_lines)]
-fn go(st: &mut St, bs: &[u8], num_underscore: bool) -> SK {
+fn go(st: &mut St, bs: &[u8], cfg: Cfg) -> SK {
   let b = bs[st.i];
   let start = st.i;
   // block comments
@@ -160,7 +169,11 @@ fn go(st: &mut St, bs: &[u8], num_underscore: bool) -> SK {
     Some(AlphaNum::Alpha) => {
       st.i += 1;
       advance_while(&mut st.i, bs, |b| alpha_num(b).is_some());
-      return SK::keyword(&bs[start..st.i]).unwrap_or(SK::Name);
+      return match SK::keyword(&bs[start..st.i]) {
+        Some(SK::LazyKw) if !cfg.lazy_kw => SK::Name,
+        Some(kw) => kw,
+        None => SK::Name,
+      };
     }
     Some(AlphaNum::Underscore) => {
       // NOTE: this may technically cause certain things to lex differently? like if you have
@@ -188,7 +201,7 @@ fn go(st: &mut St, bs: &[u8], num_underscore: bool) -> SK {
       st.errors.push(Error { range: range(start, idx), kind: ErrorKind::Num(kind) });
     });
     st.i = idx;
-    if res.has_underscore && !num_underscore {
+    if res.has_underscore && !cfg.num_underscore {
       err(st, start, ErrorKind::Underscore);
     }
     return match res.kind {

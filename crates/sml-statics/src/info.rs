@@ -2,6 +2,7 @@
 
 use crate::basis::Bs;
 use sml_hir::la_arena;
+use sml_statics_types::sym::Sym;
 use sml_statics_types::ty::{Ty, TyData, TyScheme};
 use sml_statics_types::util::ty_syms;
 use sml_statics_types::{def, env::Env, mode::Mode};
@@ -182,7 +183,17 @@ impl Info {
   ) -> Option<Vec<(str_util::Name, bool)>> {
     let ty_entry = self.entries.tys.get(idx)?;
     let sym = match st.tys.data(ty_entry.ty) {
-      TyData::Con(data) => data.sym,
+      TyData::Con(data) => {
+        if data.sym == Sym::SUSP
+          && let &[inner] = data.args.as_slice()
+          && let TyData::Con(inner_data) = st.tys.data(inner)
+          && st.syms.get(inner_data.sym).is_some_and(|x| x.lazy)
+        {
+          inner_data.sym
+        } else {
+          data.sym
+        }
+      }
       _ => return None,
     };
     let ret: Vec<_> = st

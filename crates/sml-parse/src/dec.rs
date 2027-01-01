@@ -33,6 +33,10 @@ fn dec_one(p: &mut Parser<'_>, fe: &mut sml_fixity::Env, infix: InfixErr) -> boo
           p.bump();
           got = true;
         }
+        if p.at(SK::LazyKw) {
+          p.bump();
+          got = true;
+        }
         if pat(p, fe, infix).is_some() {
           got = true;
         } else {
@@ -50,6 +54,9 @@ fn dec_one(p: &mut Parser<'_>, fe: &mut sml_fixity::Env, infix: InfixErr) -> boo
       p.bump();
       ty_var_seq(p);
       many_sep(p, SK::AndKw, SK::FunBind, |p| {
+        if p.at(SK::LazyKw) {
+          p.bump();
+        }
         if p.at(SK::Bar) {
           p.bump();
         }
@@ -451,8 +458,14 @@ fn datatype(p: &mut Parser<'_>, allow_op: bool) -> Datatype {
 
 fn dat_binds(p: &mut Parser<'_>, allow_op: bool) {
   many_sep(p, SK::AndKw, SK::DatBind, |p| {
-    // use `&` not `&&` to prevent short circuit
-    if !ty_var_seq(p) & p.eat(SK::Name).is_none() {
+    let mut got = false;
+    if p.at(SK::LazyKw) {
+      p.bump();
+      got = true;
+    }
+    // use `|` not `||` to prevent short circuit
+    got |= ty_var_seq(p) | p.eat(SK::Name).is_some();
+    if !got {
       return false;
     }
     if p.at(SK::Eq) {

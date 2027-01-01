@@ -57,13 +57,13 @@ EsImportDec = '_esImport' attrs:EsImportAttrs? default_import:'Name'? ','? specs
 LocalDecHd = 'local' Dec*
 LocalDecTl = 'in' Dec*
 TyHead = 'type' | 'eqtype'
-ValBind = 'rec'? Pat EqExp? 'and'?
+ValBind = 'rec'? 'lazy'? Pat EqExp? 'and'?
 TyBind = TyVarSeq 'Name' EqTy? 'and'?
 
-FunBind = '|'? FunBindCase* 'and'?
+FunBind = 'lazy'? '|'? FunBindCase* 'and'?
 FunBindCase = FunBindCaseHead Pat* TyAnnotation? EqExp? '|'?
 
-DatBind = TyVarSeq 'Name' EqConBinds? 'and'?
+DatBind = 'lazy'? TyVarSeq 'Name' EqConBinds? 'and'?
 EqConBinds = '=' '|'? ConBind*
 ConBind = 'op'? NameStarEq OfTy? '|'?
 

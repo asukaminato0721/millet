@@ -190,6 +190,17 @@ fn get(st: &mut St<'_>, cfg: Cfg, cx: &Cx, ars: &sml_hir::Arenas, exp: sml_hir::
       }
       st.syms_tys.tys.con(vec![ty], Sym::VECTOR)
     }
+    // SML/NJ lazy extension
+    sml_hir::Exp::Lazy(inner) => {
+      let got = get(st, cfg, cx, ars, *inner);
+      let ty = st.syms_tys.tys.meta_var(Generalizable::Always, TyVarKind::Regular);
+      if let Some(notes) = &mut st.syms_tys.notes {
+        notes.introduce(ty, exp.into());
+      }
+      let want = st.syms_tys.tys.con(vec![ty], Sym::SUSP);
+      unify(st, inner.unwrap_or(exp).into(), want, got);
+      want
+    }
   };
   st.info.entries.tys.exp.insert(exp, TyEntry::new(ret, ty_scheme));
   ret
@@ -244,7 +255,7 @@ fn maybe_contains_free_var(
     sml_hir::Exp::App(func, argument) => {
       maybe_contains_free_var(ars, *func, name) || maybe_contains_free_var(ars, *argument, name)
     }
-    sml_hir::Exp::Raise(exp) | sml_hir::Exp::Typed(exp, _, _) => {
+    sml_hir::Exp::Raise(exp) | sml_hir::Exp::Typed(exp, _, _) | sml_hir::Exp::Lazy(exp) => {
       maybe_contains_free_var(ars, *exp, name)
     }
     sml_hir::Exp::Vector(exps) => exps.iter().any(|&exp| maybe_contains_free_var(ars, exp, name)),
@@ -351,7 +362,7 @@ pub(crate) fn maybe_effectful(ars: &sml_hir::Arenas, exp: sml_hir::ExpIdx) -> bo
   match &ars.exp[exp] {
     sml_hir::Exp::SCon(_) | sml_hir::Exp::Path(_) | sml_hir::Exp::Fn(_, _) => false,
     sml_hir::Exp::Record(rows, _) => rows.iter().any(|&(_, exp)| maybe_effectful(ars, exp)),
-    sml_hir::Exp::Typed(exp, _, _) => maybe_effectful(ars, *exp),
+    sml_hir::Exp::Typed(exp, _, _) | sml_hir::Exp::Lazy(exp) => maybe_effectful(ars, *exp),
     sml_hir::Exp::Let(dec, exp) => dec::maybe_effectful(ars, dec) || maybe_effectful(ars, *exp),
     sml_hir::Exp::Hole
     | sml_hir::Exp::App(_, _)

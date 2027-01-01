@@ -5,6 +5,8 @@
 
 use crate::check::check;
 
+mod lazy;
+
 #[test]
 fn op_in_val() {
   check(

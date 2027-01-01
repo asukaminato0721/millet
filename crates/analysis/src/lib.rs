@@ -77,6 +77,9 @@ impl Analysis {
     // syms and tys on top of those of all the runs before it, and memory grows without bound.
     self.syms_tys.clone_from(self.std_basis.syms_tys());
     let mut basis = self.std_basis.basis().clone();
+    if input.lang.sml_nj.lazy {
+      basis.add_lazy(&self.syms_tys.syms);
+    }
     for path in &input.lang.val {
       // TODO do not ignore failed disallow
       _ = basis.disallow_val(path);
@@ -446,6 +449,7 @@ impl Analysis {
         let func = loop {
           match &arenas.exp[exp] {
             sml_hir::Exp::Fn(arms, sml_hir::FnFlavor::FunArg) => exp = arms.first()?.exp?,
+            sml_hir::Exp::Lazy(inner) => exp = (*inner)?,
             sml_hir::Exp::App(func, _) => break (*func)?,
             _ => unreachable!("non-(FunArg Fn) or App exp for Fun Val"),
           }

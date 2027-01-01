@@ -66,6 +66,8 @@ pub struct ValInfo {
 pub enum IdStatus {
   /// A constructor.
   Con,
+  /// A lazy datatype constructor.
+  LazyCon,
   /// An exception.
   Exn(Exn),
   /// A general value.
@@ -78,7 +80,10 @@ impl IdStatus {
   pub fn same_kind_as(self, other: Self) -> bool {
     matches!(
       (self, other),
-      (Self::Con, Self::Con) | (Self::Exn(_), Self::Exn(_)) | (Self::Val, Self::Val)
+      (Self::Con, Self::Con)
+        | (Self::LazyCon, Self::LazyCon)
+        | (Self::Exn(_), Self::Exn(_))
+        | (Self::Val, Self::Val)
     )
   }
 
@@ -86,7 +91,7 @@ impl IdStatus {
   #[must_use]
   pub fn as_static_str(self) -> &'static str {
     match self {
-      IdStatus::Con => "a constructor",
+      IdStatus::Con | IdStatus::LazyCon => "a constructor",
       IdStatus::Exn(_) => "an exception",
       IdStatus::Val => "a value",
     }

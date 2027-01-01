@@ -3,7 +3,9 @@
 use crate::error::ErrorKind;
 use crate::{compatible::eq_ty_fn_no_emit, get_env::get_ty_info_raw, st::St, top_dec::realize};
 use sml_statics_types::env::{Env, Sig};
-use sml_statics_types::{ty::TyScheme, util::n_ary_con};
+use sml_statics_types::sym::Sym;
+use sml_statics_types::ty::{TyData, TyScheme};
+use sml_statics_types::util::n_ary_con;
 
 pub(crate) fn env_of_sig(
   st: &mut St<'_>,
@@ -14,8 +16,13 @@ pub(crate) fn env_of_sig(
 ) {
   for &sym in &sig.ty_names {
     let mut path = Vec::<&str_util::Name>::new();
-    let bound_vars = st.syms_tys.syms.get(sym).unwrap().ty_info.ty_scheme.bound_vars.clone();
-    let ty_scheme = n_ary_con(&mut st.syms_tys.tys, bound_vars, sym);
+    let sym_info = st.syms_tys.syms.get(sym).unwrap();
+    let is_lazy = sym_info.lazy;
+    let bound_vars = sym_info.ty_info.ty_scheme.bound_vars.clone();
+    let mut ty_scheme = n_ary_con(&mut st.syms_tys.tys, bound_vars, sym);
+    if is_lazy {
+      ty_scheme.ty = st.syms_tys.tys.con(vec![ty_scheme.ty], Sym::SUSP);
+    }
     if !bound_ty_name_to_path(st.syms_tys, st.info.mode, &mut path, &sig.env, &ty_scheme) {
       // there should have already been an error emitted for this
       cov_mark::hit("no_path_to_sym");
@@ -31,7 +38,22 @@ pub(crate) fn env_of_sig(
       Ok(ty_info) => {
         let got = ty_info.ty_scheme.bound_vars.len();
         if want == got {
-          subst.insert(sym, ty_info.ty_scheme.clone());
+          let realized = if is_lazy {
+            match st.syms_tys.tys.data(ty_info.ty_scheme.ty) {
+              TyData::Con(data) if data.sym == Sym::SUSP && data.args.len() == 1 => {
+                Some(TyScheme {
+                  bound_vars: ty_info.ty_scheme.bound_vars.clone(),
+                  ty: data.args[0],
+                })
+              }
+              _ => None,
+            }
+          } else {
+            Some(ty_info.ty_scheme.clone())
+          };
+          if let Some(realized) = realized {
+            subst.insert(sym, realized);
+          }
         } else {
           st.err(idx, ErrorKind::WrongNumTyArgs(want, got));
         }

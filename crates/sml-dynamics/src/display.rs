@@ -495,7 +495,7 @@ impl fmt::Display for ExpDisplay<'_> {
         }
         Ok(())
       }
-      sml_hir::Exp::Typed(exp, _, _) => {
+      sml_hir::Exp::Typed(exp, _, _) | sml_hir::Exp::Lazy(exp) => {
         ExpDisplay { exp: *exp, prec: self.prec, cx: self.cx }.fmt(f)
       }
       sml_hir::Exp::Vector(es) => {

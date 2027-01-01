@@ -16,6 +16,7 @@
     { "include": "#symbolicName" },
     { "include": "#upperName" },
     { "include": "#commonBuiltinType" },
+    { "include": "#lazyKeyword" },
     { "include": "#controlKeyword" },
     { "include": "#otherKeyword" }
   ],
@@ -109,6 +110,13 @@
     "commonBuiltinType": {
       "name": "entity.name.type.sml",
       "match": "\\b(int|word|real|char|string|bool|unit|exn|list|option|array|vector)\\b"
+    },
+    "lazyKeyword": {
+      "match": "\\b(datatype|val|rec|fun|and)\\b(\\s+)(lazy)\\b(?!\\s*=)",
+      "captures": {
+        "1": { "name": "keyword.other.sml" },
+        "3": { "name": "keyword.other.sml" }
+      }
     },
     "controlKeyword": {
       "name": "keyword.control.sml",

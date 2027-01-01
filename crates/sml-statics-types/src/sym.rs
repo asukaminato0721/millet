@@ -70,6 +70,7 @@ mk_special_syms![
   (7, n, LIST, def::Primitive::List),
   (8, n, REF, def::Primitive::RefTy),
   (9, n, VECTOR, def::Primitive::Vector),
+  (10, n, SUSP, def::Primitive::SuspTy),
 ];
 
 impl Sym {
@@ -169,6 +170,8 @@ pub struct SymInfo {
   pub ty_info: SymTyInfo,
   /// How this sym admits equality.
   pub equality: Equality,
+  /// Whether this sym is the underlying strict datatype of a `datatype lazy`.
+  pub lazy: bool,
 }
 
 /// Information about an `Exn`.
@@ -250,7 +253,7 @@ impl Syms {
     };
     // must start with sometimes equality, as an assumption for constructing datatypes. we may
     // realize that it should actually be never equality based on arguments to constructors.
-    self.inner.push(SymInfo { path, ty_info, equality: Equality::Sometimes });
+    self.inner.push(SymInfo { path, ty_info, equality: Equality::Sometimes, lazy: false });
     StartedSym {
       bomb: DropBomb::new("must be passed to Syms::finish"),
       // calculate len after push, because we sub 1 in get, because of Sym::EXN.
@@ -259,11 +262,24 @@ impl Syms {
   }
 
   /// Finish constructing a `Sym`.
-  pub fn finish(&mut self, mut started: StartedSym, ty_info: SymTyInfo, equality: Equality) {
+  pub fn finish(&mut self, started: StartedSym, ty_info: SymTyInfo, equality: Equality) {
+    self.finish_lazy(started, ty_info, equality, false);
+  }
+
+  /// Finish constructing a `Sym`, specifying whether it is the underlying strict datatype of a
+  /// `datatype lazy`.
+  pub fn finish_lazy(
+    &mut self,
+    mut started: StartedSym,
+    ty_info: SymTyInfo,
+    equality: Equality,
+    lazy: bool,
+  ) {
     started.bomb.defuse();
     let sym_info = &mut self.inner[started.sym.idx()];
     sym_info.ty_info = ty_info;
     sym_info.equality = equality;
+    sym_info.lazy = lazy;
   }
 
   /// Returns `None` if and only if passed `Sym::EXN`.

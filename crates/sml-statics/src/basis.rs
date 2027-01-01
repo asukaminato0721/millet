@@ -73,6 +73,31 @@ impl Bs {
     }
   }
 
+  /// Adds the SML/NJ `Lazy` structure (`datatype 'a susp = $ of 'a`) to this basis.
+  ///
+  /// # Panics
+  ///
+  /// If [`Sym::SUSP`] is not present in `syms`.
+  pub fn add_lazy(&mut self, syms: &Syms) {
+    let susp_info = syms
+      .get(Sym::SUSP)
+      .expect("Sym::SUSP should be in Syms")
+      .ty_info
+      .clone()
+      .with_default_val_env_type();
+    let val_env = susp_info.val_env.clone();
+    let mut ty_env = TyEnv::default();
+    ty_env.insert(str_util::Name::new(def::Primitive::SuspTy.as_str()), susp_info);
+    let lazy_env = Env {
+      str_env: StrEnv::default(),
+      ty_env,
+      val_env,
+      defs: def::Set::default(),
+      disallow: None,
+    };
+    self.env.str_env.insert(str_util::Name::new("Lazy"), lazy_env);
+  }
+
   /// Disallow a value.
   ///
   /// # Errors
@@ -180,9 +205,24 @@ pub fn minimal() -> (sml_statics_types::St, Bs) {
     disallow: None,
   };
   insert_special(&mut syms, Sym::VECTOR, vector_info);
+  let susp_info = {
+    let susp = |tys: &mut Tys, a: Ty| tys.con(vec![a], Sym::SUSP);
+    let con = ty_scheme_one(&mut tys, TyVarKind::Regular, |tys, a| {
+      let a_susp = susp(tys, a);
+      tys.fun(a, a_susp)
+    });
+    TyInfo {
+      ty_scheme: ty_scheme_one(&mut tys, TyVarKind::Regular, susp),
+      val_env: datatype_ve([(def::Primitive::Dollar, con)]),
+      defs: def::Set::from([def::Primitive::SuspTy.into()]),
+      disallow: None,
+    }
+  };
+  insert_special(&mut syms, Sym::SUSP, susp_info);
   let aliases = [(def::Primitive::Unit, Ty::UNIT), (def::Primitive::Exn, Ty::EXN)];
   let ty_env: TyEnv = syms
     .iter_syms()
+    .filter(|sym_info| sym_info.path.last().as_str() != def::Primitive::SuspTy.as_str())
     .map(|sym_info| {
       assert!(sym_info.path.prefix().is_empty(), "only built-in types are currently in this Syms");
       (sym_info.path.last().clone(), sym_info.ty_info.clone().with_default_val_env_type())
@@ -260,7 +300,7 @@ fn insert_special(syms: &mut Syms, sym: Sym, ty_info: SymTyInfo) {
   assert_ne!(sym, Sym::EXN);
   let equality = if sym == Sym::REF {
     Equality::Always
-  } else if sym == Sym::REAL {
+  } else if matches!(sym, Sym::REAL | Sym::SUSP) {
     Equality::Never
   } else {
     Equality::Sometimes

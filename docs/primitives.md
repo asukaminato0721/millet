@@ -355,3 +355,17 @@ val y = x + 4
 ## `type 'a vector`
 
 An immutable sequence with constant-time access.
+
+## `type 'a susp`
+
+A lazy suspension, available in the SML/NJ `Lazy` structure when `language.sml-nj.lazy = true` in `millet.toml`.
+
+<!-- @config language.sml-nj.lazy = true -->
+
+```sml
+val x : int Lazy.susp = Lazy.$ (1 + 2)
+```
+
+## `val $`
+
+The sole constructor for `Lazy.susp`, available when `language.sml-nj.lazy = true` in `millet.toml`.

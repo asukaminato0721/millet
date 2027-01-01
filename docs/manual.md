@@ -580,6 +580,31 @@ _esImport defaultItem, { foo, bar as barr, "fun" as fun' } from "module-name"
 (* -> import defaultItem, { foo, bar as barr, fun as fun$PRIME } from "module-name"; *)
 ```
 
+#### `language.sml-nj`
+
+Configuration for [SML/NJ][smlnj] features.
+
+#### `language.sml-nj.lazy`
+
+- Type: `boolean`
+- Default: `false`
+
+Whether the SML/NJ `lazy` keyword (enabled in SML/NJ via `Control.lazysml := true` or `-Cparser.lazy-keyword=true`) and `Lazy` structure are enabled.
+
+<!-- @config language.sml-nj.lazy = true -->
+
+```sml
+datatype lazy 'a stream = Nil | Cons of 'a * 'a stream
+
+val rec lazy zeros = Cons (0, zeros)
+
+fun lazy from n = Cons (n, from (n + 1))
+
+fun take (0, _) = []
+  | take (_, Nil) = []
+  | take (n, Cons (x, xs)) = x :: take (n - 1, xs)
+```
+
 ### VS Code settings
 
 Millet has VS Code specific settings, which are stored as [JSON][]. You may need to reload VS Code and/or Millet to pick up the changes.
@@ -1017,5 +1042,6 @@ The formatter does, however, respect the editor-configured tab size.
 [bike-shed]: https://en.wikipedia.org/wiki/Law_of_triviality
 [succ-ml]: http://mlton.org/SuccessorML
 [lunar-ml]: https://lunarml.readthedocs.io/en/latest
+[smlnj]: https://www.smlnj.org
 [releases]: https://github.com/azdavis/millet/releases
 [build-from-source]: /README.md#development

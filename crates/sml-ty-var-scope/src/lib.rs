@@ -356,7 +356,7 @@ fn get_exp(
         get_exp(st, ars, scope, mode, arm.exp);
       }
     }
-    sml_hir::Exp::Raise(exp) => get_exp(st, ars, scope, mode, *exp),
+    sml_hir::Exp::Raise(exp) | sml_hir::Exp::Lazy(exp) => get_exp(st, ars, scope, mode, *exp),
     sml_hir::Exp::Fn(matcher_arms, _) => {
       for arm in matcher_arms {
         match mode {
